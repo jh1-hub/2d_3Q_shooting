@@ -273,6 +273,9 @@ export const GameView: React.FC = () => {
   });
   const {isInstallable, isInstalled, isIOS, install} = usePWAInstall();
 
+  const [isMobileDevice, setIsMobileDevice] = useState<boolean>(
+    isMobileViewportDevice,
+  );
   const [isMobilePortrait, setIsMobilePortrait] = useState<boolean>(
     detectMobilePortrait,
   );
@@ -297,6 +300,7 @@ export const GameView: React.FC = () => {
       const gameH = Math.min(vh, (vw * 9) / 16);
       const spare = vh - gameH;
       setExternalQuizRoom(spare >= 350 ? 'roomy' : spare >= 220 ? 'compact' : 'none');
+      setIsMobileDevice(isMobileViewportDevice());
       const portrait = detectMobilePortrait();
       setIsMobilePortrait(portrait);
       if (!portrait) {
@@ -643,6 +647,7 @@ export const GameView: React.FC = () => {
     externalQuizRoom !== 'none' && gameState !== 'TITLE_MENU';
 
   const useOverlayPriorityQuiz =
+    isMobileDevice &&
     !useExternalQuizLayout &&
     gameState !== 'TITLE_MENU' &&
     hud.quizActive &&
@@ -864,7 +869,7 @@ export const GameView: React.FC = () => {
       </div>
 
       {/* Boss Health Bar */}
-      {hud.bossActive && (
+      {hud.bossActive && !hud.quizActive && (
         <div className="w-full max-w-xl mx-auto mt-1">
           <div className="flex items-center justify-between text-xs font-mono text-rose-300 mb-1">
             <span className="font-semibold">{hud.bossName}</span>
