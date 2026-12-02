@@ -1486,8 +1486,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const attackStageNum = stNum + (s.difficulty === 'hard' ? 1 : 0);
       const attackEndlessLoop = endlessLoop + (s.difficulty === 'hard' ? 1 : 0);
       const stageFactor = s.isEndless
-        ? 2.2 + endlessLoop * 0.75 + endlessLoop * endlessLoop * 0.28
-        : 1 + (stNum - 1) * 0.18 + s.elapsedTime / 210;
+        ? 3.0 + endlessLoop * 0.65 + endlessLoop * endlessLoop * 0.08
+        : 1 + (stNum - 1) * 0.24 + Math.min(0.75, s.elapsedTime / 600);
 
       const allEnemyTypes: EnemyTypeId[] = [
         'drone',
@@ -1497,26 +1497,52 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         'insect',
         'heavy',
       ];
+      const endlessMixPool: EnemyTypeId[] =
+        attackEndlessLoop >= 4
+          ? allEnemyTypes
+          : ['drone', 'interceptor', 'heli', 'turret', 'insect'];
       const pool = s.isEndless ? allEnemyTypes : course.enemyPool;
 
       const pick = pool[Math.floor(Math.random() * pool.length)];
       const tpl = ENEMIES[pick];
 
-      const endlessExtraCount = s.isEndless
-        ? Math.min(4, Math.floor((attackEndlessLoop + 1) / 2))
+      const endlessLightExtra = s.isEndless
+        ? Math.min(4, Math.floor((attackEndlessLoop - 1) / 2))
         : 0;
-      const groupCount =
-        (pick === 'drone'
-          ? attackStageNum === 1
-            ? 3
-            : 4
+      const endlessHeavyExtra = s.isEndless
+        ? Math.min(2, Math.floor((attackEndlessLoop + 1) / 4))
+        : 0;
+      const baseGroupCount =
+        pick === 'drone'
+          ? attackStageNum >= 5 || s.isEndless
+            ? 5
+            : attackStageNum >= 2
+              ? 4
+              : 3
           : pick === 'interceptor' || pick === 'insect'
-            ? course.id === 'cyber_vault' || s.isEndless
+            ? s.isEndless
               ? 3
-              : 2
-            : pick === 'turret' && (course.id === 'foundry' || s.isEndless)
-              ? 2
-              : 1) + endlessExtraCount;
+              : attackStageNum >= 4
+                ? course.id === 'cyber_vault'
+                  ? 4
+                  : 3
+                : course.id === 'cyber_vault'
+                  ? 3
+                  : 2
+            : pick === 'turret'
+              ? s.isEndless || attackStageNum >= 5 || course.id === 'foundry'
+                ? 2
+                : 1
+              : pick === 'heli'
+                ? s.isEndless || attackStageNum >= 5
+                  ? 2
+                  : 1
+                : 1;
+      const groupCount =
+        baseGroupCount +
+        (pick === 'drone' || pick === 'interceptor' || pick === 'insect'
+          ? endlessLightExtra
+          : endlessHeavyExtra);
 
       const baseY =
         pick === 'turret'
@@ -1526,12 +1552,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           : 88 + Math.random() * (LOGICAL_H - 176);
 
       const cooldownScale = s.isEndless
-        ? Math.max(0.32, 0.92 - attackEndlessLoop * 0.12)
+        ? Math.max(0.44, 0.96 - attackEndlessLoop * 0.06)
         : attackStageNum === 1
-          ? 1.85
+          ? 1.65
           : attackStageNum === 2
             ? 1.35
-            : 1.0;
+            : attackStageNum <= 5
+              ? 1.12
+              : 0.95;
 
       // グラディウス方式：アイテム出現有効時のみ、一部に赤い機体を混ぜて経験値チップを落とす
       const hasRedInWave =
@@ -1539,12 +1567,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const redIdx = hasRedInWave ? Math.floor(Math.random() * groupCount) : -1;
 
       const endlessFormation = s.isEndless ? Math.floor(Math.random() * 4) : -1;
+      const endlessMixChance = Math.min(0.45, 0.14 + endlessLoop * 0.06);
 
       for (let i = 0; i < groupCount; i++) {
-        // エンドレスモードでは敵種も編隊内でランダム混成させ予測不能にする
+        // エンドレスモードでは進行に応じて敵種を混成させ予測不能にする
         const unitType: EnemyTypeId =
-          s.isEndless && Math.random() < 0.45
-            ? allEnemyTypes[Math.floor(Math.random() * allEnemyTypes.length)]
+          s.isEndless && Math.random() < endlessMixChance
+            ? endlessMixPool[Math.floor(Math.random() * endlessMixPool.length)]
             : pick;
         const unitTpl = ENEMIES[unitType];
 
@@ -1569,7 +1598,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             y = Math.max(52, Math.min(LOGICAL_H - 52, baseY + (i - (groupCount - 1) / 2) * 48));
             xOffset = i * 38;
           }
-        } else if (pick === 'turret' && course.id === 'foundry' && groupCount === 2) {
+        } else if (pick === 'turret' && groupCount === 2) {
           y = i === 0 ? 54 : LOGICAL_H - 54;
           xOffset = i * 24;
         } else if (course.id === 'cyber_vault' && groupCount >= 3) {
@@ -1593,7 +1622,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const maxHp = Math.round(baseMaxHp * hardHpMult);
 
         const speedMult = s.isEndless
-          ? 1.08 + Math.min(0.65, endlessLoop * 0.11) + Math.random() * 0.25
+          ? 1.02 + Math.min(0.55, endlessLoop * 0.06) + Math.random() * 0.18
           : course.id === 'orbital'
             ? 1.08
             : 1;
@@ -1702,7 +1731,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         (s.isEndless ? 8 + s.endlessLoop : s.stageNumber) +
         (s.difficulty === 'hard' ? 1 : 0);
       const scale = s.isEndless
-        ? 3.8 + s.endlessLoop * 1.45 + s.endlessLoop * s.endlessLoop * 0.45
+        ? 3.4 + s.endlessLoop * 0.85 + s.endlessLoop * s.endlessLoop * 0.14
         : 1 + (s.stageNumber - 1) * 0.34;
       const hardHpMult = s.difficulty === 'hard' ? 1.5 : 1;
       const maxHp = Math.round(1350 * scale * hardHpMult);
@@ -2806,8 +2835,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               const attackEndlessLoop =
                 s.endlessLoop + (s.difficulty === 'hard' ? 1 : 0);
               const baseCadence = s.isEndless
-                ? Math.max(0.3, 0.78 - attackEndlessLoop * 0.08)
-                : Math.max(0.56, 1.7 - (attackStageNum - 1) * 0.1);
+                ? Math.max(0.42, 0.80 - (attackEndlessLoop - 1) * 0.045)
+                : Math.max(0.76, 1.52 - (attackStageNum - 1) * 0.095);
               s.spawnTimer = baseCadence * (0.8 + Math.random() * 0.45);
             }
 
@@ -3193,19 +3222,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const attackStageNum = s.stageNumber + (s.difficulty === 'hard' ? 1 : 0);
       const attackEndlessLoop = s.endlessLoop + (s.difficulty === 'hard' ? 1 : 0);
       const earlySpeedMult = s.isEndless
-        ? 1.15 + Math.min(0.95, attackEndlessLoop * 0.16)
+        ? 1.06 + Math.min(0.75, attackEndlessLoop * 0.075)
         : attackStageNum === 1
-          ? 0.78
+          ? 0.80
           : attackStageNum === 2
-            ? 0.9
-            : 1.0;
+            ? 0.90
+            : attackStageNum <= 5
+              ? 0.98
+              : 1.05;
       const earlyCooldownMult = s.isEndless
-        ? Math.max(0.32, 0.85 - attackEndlessLoop * 0.1)
+        ? Math.max(0.42, 0.95 - attackEndlessLoop * 0.06)
         : attackStageNum === 1
-          ? 1.8
+          ? 1.65
           : attackStageNum === 2
             ? 1.35
-            : 1.0;
+            : attackStageNum <= 5
+              ? 1.10
+              : 0.95;
 
       for (let i = s.enemies.length - 1; i >= 0; i--) {
         const e = s.enemies[i];
@@ -3259,17 +3292,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const eBulletHp = enemyBulletPiercing
             ? 999
             : s.isEndless
-              ? 24 + (attackEndlessLoop - 1) * 16
+              ? 10 + (attackEndlessLoop - 1) * 8
               : 1;
           const extraEndlessSpread =
-            s.isEndless && attackEndlessLoop >= 2 ? [-0.22, 0, 0.22] : [0];
+            s.isEndless && attackEndlessLoop >= 5 ? [-0.22, 0, 0.22] : [0];
 
           if (e.type === 'heli') {
-            const offsets = s.isEndless
-              ? [-0.34, -0.17, 0, 0.17, 0.34]
-              : attackStageNum <= 2
-                ? [0]
-                : [-0.26, 0, 0.26];
+            const offsets =
+              s.isEndless && attackEndlessLoop >= 4
+                ? [-0.34, -0.17, 0, 0.17, 0.34]
+                : attackStageNum <= 2
+                  ? [0]
+                  : [-0.26, 0, 0.26];
             for (const off of offsets) {
               s.enemyBullets.push({
                 x: e.x - 16,
@@ -3285,7 +3319,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               });
             }
           } else if (e.type === 'heavy') {
-            const halfRange = s.isEndless ? 2 : 1;
+            const halfRange = s.isEndless && attackEndlessLoop >= 4 ? 2 : 1;
             for (let k = -halfRange; k <= halfRange; k++) {
               const a = angToPlayer + k * 0.2;
               s.enemyBullets.push({
@@ -3599,7 +3633,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
           if (boss.quizState === 'none') {
             const bossSpdMult =
-              (s.isEndless ? 1 + Math.min(0.75, attackEndlessLoop * 0.12) : 1) *
+              (s.isEndless ? 1 + Math.min(0.65, attackEndlessLoop * 0.08) : 1) *
               (1 + Math.min(0.45, boss.quizBoostTier * 0.14));
             // HARDモードまたは誤答時は100%貫通。通常エンドレスの正解時は最初のボスP1=1%, P2=2%, P3=3%, 2体目P1=4%...とフェーズ・ボス戦ごとに+1%ずつ貫通弾が増える
             const endlessBossPierceRate = s.isEndless
@@ -3627,14 +3661,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
             const tierFireMult =
               (s.isEndless
-                ? Math.max(0.32, 0.56 - attackEndlessLoop * 0.06)
+                ? Math.max(0.36, 0.60 - (attackEndlessLoop - 1) * 0.04)
                 : Math.max(0.52, 1 - (effectiveTier - 1) * 0.06)) *
               Math.max(0.62, 1 - boss.quizBoostTier * 0.14);
             boss.fireTimer -= dt;
             if (boss.fireTimer <= 0 && boss.x <= boss.targetX + 20 && boss.shieldTimer <= 0) {
               const ang = Math.atan2(p.y - boss.y, p.x - boss.x);
               const extraEndlessRing = s.isEndless
-                ? Math.min(8, attackEndlessLoop * 2)
+                ? Math.min(8, Math.floor((attackEndlessLoop + 1) / 2) * 2)
                 : 0;
               if (boss.shape === 'dreadnought') {
                 if (effectivePhase === 1) {
@@ -3770,7 +3804,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               boss.subFireTimer -= dt;
               if (boss.subFireTimer <= 0) {
                 boss.subFireTimer = s.isEndless
-                  ? Math.max(0.36, 0.85 - attackEndlessLoop * 0.1)
+                  ? Math.max(0.42, 0.88 - (attackEndlessLoop - 1) * 0.06)
                   : Math.max(0.68, 1.85 - (effectiveTier - 2) * 0.17);
                 const angToP = Math.atan2(p.y - boss.y, p.x - boss.x);
 
