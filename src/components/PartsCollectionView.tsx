@@ -288,7 +288,7 @@ export const PartsCollectionView: React.FC<PartsCollectionViewProps> = ({
   ]);
 
   return (
-    <div className="fixed inset-0 z-30 bg-[#050811] text-slate-100 flex flex-col">
+    <div className="absolute inset-0 z-30 bg-[#050811] text-slate-100 flex flex-col">
       {/* Top Bar */}
       <header className="px-4 sm:px-6 py-3.5 border-b border-slate-800 bg-slate-950/90 flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
@@ -560,7 +560,7 @@ export const PartsCollectionView: React.FC<PartsCollectionViewProps> = ({
       {/* Enlarged Parts Card Detail Modal with Lightweight 3D Rotation */}
       {selectedCard && (
         <div
-          className="fixed inset-0 z-40 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4"
+          className="absolute inset-0 z-40 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setSelectedCard(null)}
         >
           {(() => {
@@ -576,7 +576,7 @@ export const PartsCollectionView: React.FC<PartsCollectionViewProps> = ({
               term.flavorTexts[safePage] ?? term.flavorTexts[0] ?? '';
 
             return (
-              <div className="w-full max-w-md">
+              <div className="w-full max-w-md max-h-full overflow-y-auto">
                 <div
                   role="dialog"
                   aria-modal="true"

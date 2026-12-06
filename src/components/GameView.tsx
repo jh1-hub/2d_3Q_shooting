@@ -12,7 +12,6 @@ import {
   Pause,
   Play,
   RotateCcw,
-  RotateCw,
   Settings,
   Shield,
   Smartphone,
@@ -276,18 +275,18 @@ export const GameView: React.FC = () => {
   const [isMobileDevice, setIsMobileDevice] = useState<boolean>(
     isMobileViewportDevice,
   );
-  const [isMobilePortrait, setIsMobilePortrait] = useState<boolean>(
+  const [isVirtualLandscape, setIsVirtualLandscape] = useState<boolean>(
     detectMobilePortrait,
   );
-  const [landscapeAutoHint, setLandscapeAutoHint] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
     Boolean(getFullscreenElement()),
   );
   const [canFullscreen] = useState<boolean>(isFullscreenSupported);
   const [externalQuizRoom, setExternalQuizRoom] = useState<'none' | 'compact' | 'roomy'>(() => {
     if (typeof window === 'undefined') return 'none';
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const portrait = detectMobilePortrait();
+    const vw = portrait ? window.innerHeight : window.innerWidth;
+    const vh = portrait ? window.innerWidth : window.innerHeight;
     const gameH = Math.min(vh, (vw * 9) / 16);
     const spare = vh - gameH;
     return spare >= 350 ? 'roomy' : spare >= 220 ? 'compact' : 'none';
@@ -295,17 +294,14 @@ export const GameView: React.FC = () => {
 
   useEffect(() => {
     const checkRoom = () => {
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
+      const portrait = detectMobilePortrait();
+      const vw = portrait ? window.innerHeight : window.innerWidth;
+      const vh = portrait ? window.innerWidth : window.innerHeight;
       const gameH = Math.min(vh, (vw * 9) / 16);
       const spare = vh - gameH;
       setExternalQuizRoom(spare >= 350 ? 'roomy' : spare >= 220 ? 'compact' : 'none');
       setIsMobileDevice(isMobileViewportDevice());
-      const portrait = detectMobilePortrait();
-      setIsMobilePortrait(portrait);
-      if (!portrait) {
-        setLandscapeAutoHint(false);
-      }
+      setIsVirtualLandscape(portrait);
     };
     const syncFullscreen = () => {
       setIsFullscreen(Boolean(getFullscreenElement()));
@@ -323,12 +319,6 @@ export const GameView: React.FC = () => {
       document.removeEventListener('webkitfullscreenchange', syncFullscreen);
     };
   }, []);
-
-  useEffect(() => {
-    if (isMobilePortrait && gameState === 'PLAYING') {
-      setGameState('PAUSED');
-    }
-  }, [isMobilePortrait, gameState]);
 
   const [hud, setHud] = useState<HudSnapshot>({
     shield: 3,
@@ -527,15 +517,6 @@ export const GameView: React.FC = () => {
       // Ignore scroll nudge error
     }
   }, [tryLockLandscape]);
-
-  const requestLandscapeMode = useCallback(async () => {
-    await enterImmersiveFullscreen();
-    window.setTimeout(() => {
-      if (detectMobilePortrait()) {
-        setLandscapeAutoHint(true);
-      }
-    }, 350);
-  }, [enterImmersiveFullscreen]);
 
   const toggleFullscreen = useCallback(async () => {
     if (typeof document === 'undefined') return;
@@ -888,9 +869,13 @@ export const GameView: React.FC = () => {
     </div>
   );
 
-  return (
+  const viewportContent = (
     <div
-      className={`relative w-screen h-[100dvh] bg-[#050811] overflow-hidden flex pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] ${
+      className={`${
+        isVirtualLandscape
+          ? 'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rotate-90 w-[100dvh] h-[100vw] pl-[env(safe-area-inset-top)] pr-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-right)] pb-[env(safe-area-inset-left)]'
+          : 'relative w-screen h-[100dvh] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]'
+      } bg-[#050811] overflow-hidden flex ${
         useExternalQuizLayout
           ? 'flex-col items-center justify-between'
           : 'items-center justify-center'
@@ -908,7 +893,7 @@ export const GameView: React.FC = () => {
           {hudTopContent}
 
           {hud.quizActive && hud.quizQuestionText && (
-            <div className="w-full max-w-2xl bg-slate-900/90 border border-cyan-500/45 rounded-xl px-4 py-3 shadow-lg max-h-[42dvh] overflow-y-auto">
+            <div className="w-full max-w-2xl bg-slate-900/90 border border-cyan-500/45 rounded-xl px-4 py-3 shadow-lg max-h-[42%] overflow-y-auto">
               <div className="flex items-center justify-between gap-2 text-xs font-mono">
                 <div className="text-cyan-300 font-semibold truncate">
                   {hud.quizMode === 'boss_shield'
@@ -1007,7 +992,13 @@ export const GameView: React.FC = () => {
 
       {/* Priority Top Overlay Question Banner (never resizes or shrinks the canvas) */}
       {useOverlayPriorityQuiz && (
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 px-2.5 sm:px-4 pt-1.5 sm:pt-2.5 pl-[max(0.625rem,env(safe-area-inset-left))] pr-[max(0.625rem,env(safe-area-inset-right))]">
+        <div
+          className={`pointer-events-none absolute inset-x-0 top-0 z-20 px-2.5 sm:px-4 pt-1.5 sm:pt-2.5 ${
+            isVirtualLandscape
+              ? 'pl-[max(0.625rem,env(safe-area-inset-top))] pr-[max(0.625rem,env(safe-area-inset-bottom))]'
+              : 'pl-[max(0.625rem,env(safe-area-inset-left))] pr-[max(0.625rem,env(safe-area-inset-right))]'
+          }`}
+        >
           <div className="w-full max-w-4xl mx-auto bg-slate-950/90 backdrop-blur-sm border border-cyan-500/45 rounded-xl px-3 py-1.5 sm:py-2 shadow-xl">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0 text-[11px] font-mono">
@@ -1195,6 +1186,7 @@ export const GameView: React.FC = () => {
           previewCourseId={selectedCourse}
           externalQuizQuestion={useExternalQuizLayout}
           hideInternalQuestionBox={useOverlayPriorityQuiz}
+          virtualLandscapeRotated={isVirtualLandscape}
           onStateChange={setGameState}
           onHudUpdate={setHud}
           onHighScoreUpdate={setHighScore}
@@ -1454,7 +1446,13 @@ export const GameView: React.FC = () => {
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-stretch">
+              <div
+                className={`grid gap-3 items-stretch ${
+                  isVirtualLandscape
+                    ? 'grid-cols-2'
+                    : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+                }`}
+              >
                 {(Object.keys(COURSES) as CourseId[]).map((cid) => {
                   const course = COURSES[cid];
                   const active = selectedCourse === cid;
@@ -1556,7 +1554,13 @@ export const GameView: React.FC = () => {
               </button>
 
               {shipSectionOpen && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div
+                  className={`grid gap-3 ${
+                    isVirtualLandscape
+                      ? 'grid-cols-2'
+                      : 'grid-cols-1 sm:grid-cols-2'
+                  }`}
+                >
                   {(Object.keys(UPGRADE_PATTERNS) as UpgradePatternId[]).map(
                     (pid) => {
                       const pat = UPGRADE_PATTERNS[pid];
@@ -1742,8 +1746,8 @@ export const GameView: React.FC = () => {
 
       {/* STAGE 8 CLEAR: CONGRATULATION!! & ENDLESS MODE CHOICE */}
       {gameState === 'STAGE_CLEAR' && (
-        <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4 z-20">
-          <div className="w-full max-w-md bg-slate-900 border border-cyan-400/60 rounded-xl p-6 flex flex-col gap-5 shadow-2xl">
+        <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4 z-20 overflow-y-auto">
+          <div className="w-full max-w-md max-h-full overflow-y-auto bg-slate-900 border border-cyan-400/60 rounded-xl p-6 flex flex-col gap-5 shadow-2xl">
             <div className="text-center">
               <div className="text-xs font-mono tracking-widest text-amber-300">
                 STAGE 8 ALL CLEAR
@@ -1799,8 +1803,8 @@ export const GameView: React.FC = () => {
 
       {/* PAUSED OVERLAY */}
       {gameState === 'PAUSED' && !settingsOpen && (
-        <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-xl p-6 text-center flex flex-col gap-4">
+        <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-sm max-h-full overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl p-6 text-center flex flex-col gap-4">
             <h2 className="font-display text-2xl font-bold tracking-wider text-white">
               PAUSED
             </h2>
@@ -1833,8 +1837,8 @@ export const GameView: React.FC = () => {
 
       {/* GAME OVER OVERLAY */}
       {gameState === 'GAME_OVER' && (
-        <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-xl p-6 flex flex-col gap-4">
+        <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-md max-h-full overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl p-6 flex flex-col gap-4">
             <div>
               <div className="text-xs font-mono text-rose-400">SIGNAL LOST</div>
               <h2 className="font-display text-2xl font-bold text-white mt-0.5 tracking-wide">
@@ -1898,7 +1902,7 @@ export const GameView: React.FC = () => {
       {/* SETTINGS MODAL */}
       {settingsOpen && (
         <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-3 md:p-6 z-30">
-          <div className="w-full max-w-xl max-h-[90dvh] bg-slate-900 border border-slate-700 rounded-xl flex flex-col overflow-hidden shadow-2xl">
+          <div className="w-full max-w-xl max-h-[90%] bg-slate-900 border border-slate-700 rounded-xl flex flex-col overflow-hidden shadow-2xl">
             {/* Modal Header */}
             <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-4 bg-slate-950/60">
               <h2 className="text-sm font-semibold text-white">
@@ -2156,7 +2160,7 @@ export const GameView: React.FC = () => {
       {/* PER-COURSE HIGH SCORE RANKING MODAL (MAX 5 PER COURSE) */}
       {highScoresOpen && (
         <div className="absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-3 md:p-6 z-30">
-          <div className="w-full max-w-3xl max-h-[90dvh] bg-slate-900 border border-slate-700 rounded-xl flex flex-col overflow-hidden shadow-2xl">
+          <div className="w-full max-w-3xl max-h-[90%] bg-slate-900 border border-slate-700 rounded-xl flex flex-col overflow-hidden shadow-2xl">
             <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-4 bg-slate-950/60">
               <div className="flex items-center gap-2">
                 <Trophy className="w-4 h-4 text-amber-300" />
@@ -2324,8 +2328,8 @@ export const GameView: React.FC = () => {
 
       {/* PWA INSTALL GUIDE MODAL (Home Screen fallback when browser prompt is unavailable) */}
       {pwaGuideOpen && gameState === 'TITLE_MENU' && (
-        <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4 z-30">
-          <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-xl p-5 flex flex-col gap-3.5 shadow-2xl">
+        <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4 z-30 overflow-y-auto">
+          <div className="w-full max-w-md max-h-full overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl p-5 flex flex-col gap-3.5 shadow-2xl">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-sm font-semibold text-white">
                 <Smartphone className="w-4 h-4 text-cyan-400" />
@@ -2360,46 +2364,16 @@ export const GameView: React.FC = () => {
           </div>
         </div>
       )}
-
-      {/* MOBILE PORTRAIT ROTATION PROMPT */}
-      {isMobilePortrait && (
-        <div className="fixed inset-0 z-50 bg-slate-950/96 backdrop-blur-md flex items-center justify-center p-6">
-          <div className="w-full max-w-sm bg-slate-900 border border-cyan-500/40 rounded-2xl p-6 flex flex-col items-center text-center gap-4 shadow-2xl">
-            <div className="relative flex items-center justify-center w-16 h-16 rounded-2xl bg-cyan-950/70 border border-cyan-400/40 text-cyan-300">
-              <Smartphone className="w-8 h-8 -rotate-90 transition-transform" />
-              <RotateCw className="w-4 h-4 text-cyan-200 absolute -top-1.5 -right-1.5 bg-slate-900 rounded-full p-0.5" />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <div className="font-mono text-[11px] font-bold tracking-[0.2em] text-cyan-400">
-                LANDSCAPE MODE REQUIRED
-              </div>
-              <h2 className="text-base font-bold text-white">
-                横画面にしてプレイしてください
-              </h2>
-              <p className="text-xs text-slate-300 leading-relaxed">
-                スマートフォンでは横向き表示に対応しています。端末を横に回転させてください。
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                void requestLandscapeMode();
-              }}
-              className="w-full py-2.5 px-4 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-slate-950 font-bold text-xs tracking-wide transition-colors cursor-pointer flex items-center justify-center gap-2"
-            >
-              <RotateCw className="w-4 h-4" />
-              <span>全画面・横画面に切り替える</span>
-            </button>
-            {landscapeAutoHint && (
-              <p className="text-[11px] text-amber-300 leading-relaxed">
-                {isIOS
-                  ? 'iOS Safariでは自動回転が制限されています。端末の回転ロックを解除して横に傾けるか、共有メニューから「ホーム画面に追加」をお試しください。'
-                  : '自動で切り替わらない場合は、端末の画面回転を有効にして横に傾けてください。'}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
+
+  if (isVirtualLandscape) {
+    return (
+      <div className="fixed inset-0 bg-[#050811] overflow-hidden">
+        {viewportContent}
+      </div>
+    );
+  }
+
+  return viewportContent;
 };

@@ -301,6 +301,7 @@ interface GameCanvasProps {
   previewCourseId: CourseId;
   externalQuizQuestion?: boolean;
   hideInternalQuestionBox?: boolean;
+  virtualLandscapeRotated?: boolean;
   onStateChange: (next: GameState) => void;
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onHighScoreUpdate: (score: number) => void;
@@ -344,6 +345,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   previewCourseId,
   externalQuizQuestion = false,
   hideInternalQuestionBox = false,
+  virtualLandscapeRotated = false,
   onStateChange,
   onHudUpdate,
   onHighScoreUpdate,
@@ -360,6 +362,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const previewCourseRef = useRef<CourseId>(previewCourseId);
   const externalQuizRef = useRef<boolean>(externalQuizQuestion);
   const hideInternalQuestionRef = useRef<boolean>(hideInternalQuestionBox);
+  const virtualLandscapeRef = useRef<boolean>(virtualLandscapeRotated);
   const onRunEndRef = useRef(onRunEnd);
 
   gameStateRef.current = gameState;
@@ -368,6 +371,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   previewCourseRef.current = previewCourseId;
   externalQuizRef.current = externalQuizQuestion;
   hideInternalQuestionRef.current = hideInternalQuestionBox;
+  virtualLandscapeRef.current = virtualLandscapeRotated;
   onRunEndRef.current = onRunEnd;
 
   const simRef = useRef({
@@ -779,17 +783,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (rect.width <= 0 || rect.height <= 0) {
         return {scaleX: 1, scaleY: 1};
       }
+      const visualW = virtualLandscapeRef.current ? rect.height : rect.width;
+      const visualH = virtualLandscapeRef.current ? rect.width : rect.height;
       const renderedScale = Math.min(
-        rect.width / LOGICAL_W,
-        rect.height / LOGICAL_H,
+        visualW / LOGICAL_W,
+        visualH / LOGICAL_H,
       );
       if (renderedScale > 0) {
         const inv = 1 / renderedScale;
         return {scaleX: inv, scaleY: inv};
       }
       return {
-        scaleX: LOGICAL_W / rect.width,
-        scaleY: LOGICAL_H / rect.height,
+        scaleX: LOGICAL_W / visualW,
+        scaleY: LOGICAL_H / visualH,
       };
     };
 
@@ -835,10 +841,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const samples = coalesced.length > 0 ? coalesced : [e];
       const latest = samples[samples.length - 1];
 
-      const totalDx =
-        (latest.clientX - inputRef.current.lastPointerX) * scaleX * sens;
-      const totalDy =
-        (latest.clientY - inputRef.current.lastPointerY) * scaleY * sens;
+      const rawDx = latest.clientX - inputRef.current.lastPointerX;
+      const rawDy = latest.clientY - inputRef.current.lastPointerY;
+      const mappedDx = virtualLandscapeRef.current ? rawDy : rawDx;
+      const mappedDy = virtualLandscapeRef.current ? -rawDx : rawDy;
+
+      const totalDx = mappedDx * scaleX * sens;
+      const totalDy = mappedDy * scaleY * sens;
 
       const now = performance.now();
       const dtMs = Math.max(4, now - inputRef.current.lastMoveTime);
