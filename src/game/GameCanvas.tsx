@@ -3098,9 +3098,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         } else {
           const floorStr =
             s.patternId === 'balance' && s.hiddenEvolutionUnlocked
-              ? 0
-              : s.overLevel >= 3 && s.patternId === 'pierce'
+              ? s.overLevel >= 3
                 ? 0.45
+                : 0
+              : s.overLevel >= 3 && s.patternId === 'pierce'
+                ? 0.65
                 : 0.22;
           s.laserStreamStrength = Math.max(floorStr, s.laserStreamStrength - dt * 6);
         }
@@ -3115,29 +3117,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         s.patternId === 'pierce';
       if (dFieldActive) {
         s.dFieldStrength = Math.min(1, s.dFieldStrength + dt * 8);
-        s.dFieldSparkTimer -= dt;
-        const fieldRadius = s.overLevel >= 3 ? 54 : 46;
-        const fieldDmg = s.overLevel >= 3 ? 34 : 24;
-        const shouldSpark = s.dFieldSparkTimer <= 0;
-        if (shouldSpark) s.dFieldSparkTimer = 0.14;
-        for (const e of s.enemies) {
-          if (Math.hypot(e.x - p.x, e.y - p.y) < fieldRadius + e.radius) {
-            e.hp -= fieldDmg * dt;
-            if (shouldSpark) {
-              e.flashTimer = 0.05;
-              spawnParticles(e.x, e.y, '#FDA4AF', 2, 95);
-            }
-          }
-        }
-        if (s.boss && !s.boss.shieldIntact && s.boss.quizState === 'none') {
-          if (Math.hypot(s.boss.x - p.x, s.boss.y - p.y) < fieldRadius + s.boss.radius) {
-            s.boss.hp -= fieldDmg * dt;
-            if (shouldSpark) {
-              s.boss.flashTimer = 0.04;
-              spawnParticles(p.x + 28, p.y, '#FDA4AF', 2, 105);
-            }
-          }
-        }
       } else {
         s.dFieldStrength = Math.max(0, s.dFieldStrength - dt * 9);
       }
@@ -5008,66 +4987,68 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const isStreamC3 = s.overLevel >= 3 && isStreamC;
       if (s.laserStreamStrength > 0.02 && (isStreamD || isStreamC)) {
         const str = s.laserStreamStrength;
-        const startX = isEvolvedD3 ? p.x + 30 : p.x + 24;
+        const startX = isEvolvedD3 ? p.x + 10 : p.x + 24;
         const maxEndX = isQuizRenderVisible
           ? Math.max(startX + 12, GATE_ENTRY_X + 2)
           : s.boss && (s.boss.shieldTimer > 0 || s.boss.shieldIntact || s.boss.quizState !== 'none')
             ? Math.max(startX + 12, getBossShieldXAtY(p.y))
             : LOGICAL_W + 30;
         const endX =
-          isStreamC && !isStreamD ? Math.min(maxEndX, startX + 760) : maxEndX;
+          isStreamC && !isStreamC3 && !isStreamD
+            ? Math.min(maxEndX, startX + 760)
+            : maxEndX;
         const streamLen = Math.max(0, endX - startX);
         const pulseWave = 1 + Math.sin(s.elapsedTime * 52) * (isEvolvedD3 ? 0.18 : isEvolvedD ? 0.14 : 0.08);
-        const baseThickness = isEvolvedD3 ? 35 : isEvolvedD ? 29 : isStreamD ? 15 : isStreamC3 ? 17 : 14;
+        const baseThickness = isEvolvedD3 ? 40 : isEvolvedD ? 29 : isStreamD ? 15 : isStreamC3 ? 19 : 14;
         const beamH = baseThickness * p.bulletSizeMult * (0.68 + 0.32 * str) * pulseWave;
 
         ctx.save();
 
         // Outer soft halo & plasma corridor
         if (isEvolvedD || isStreamC3) {
-          ctx.globalAlpha = str * (isEvolvedD3 ? 0.3 : 0.22);
+          ctx.globalAlpha = str * (isEvolvedD3 ? 0.32 : isStreamC3 ? 0.28 : 0.22);
           ctx.fillStyle = isStreamC && !isStreamD ? '#22D3EE' : '#F43F5E';
           ctx.fillRect(startX, p.y - beamH * 1.4, streamLen, beamH * 2.8);
         }
 
-        ctx.globalAlpha = str * (isEvolvedD ? 0.52 : 0.28);
+        ctx.globalAlpha = str * (isEvolvedD || isStreamC3 ? 0.54 : 0.28);
         ctx.fillStyle = isStreamC && !isStreamD ? '#38BDF8' : '#F43F5E';
         ctx.fillRect(
           startX,
-          p.y - beamH * (isEvolvedD ? 0.92 : 0.65),
+          p.y - beamH * (isEvolvedD || isStreamC3 ? 0.92 : 0.65),
           streamLen,
-          beamH * (isEvolvedD ? 1.84 : 1.3),
+          beamH * (isEvolvedD || isStreamC3 ? 1.84 : 1.3),
         );
 
         // Mid sustained beam
-        ctx.globalAlpha = str * (isEvolvedD ? 0.76 : 0.48);
+        ctx.globalAlpha = str * (isEvolvedD || isStreamC3 ? 0.78 : 0.48);
         ctx.fillStyle = isStreamC && !isStreamD ? '#A5F3FC' : '#FDA4AF';
         ctx.fillRect(
           startX,
-          p.y - beamH * (isEvolvedD ? 0.5 : 0.34),
+          p.y - beamH * (isEvolvedD || isStreamC3 ? 0.5 : 0.34),
           streamLen,
-          beamH * (isEvolvedD ? 1.0 : 0.68),
+          beamH * (isEvolvedD || isStreamC3 ? 1.0 : 0.68),
         );
 
         // Inner white core
-        ctx.globalAlpha = str * (isEvolvedD ? 0.94 : 0.68);
+        ctx.globalAlpha = str * (isEvolvedD || isStreamC3 ? 0.94 : 0.68);
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(
           startX,
-          p.y - beamH * (isEvolvedD ? 0.24 : 0.14),
+          p.y - beamH * (isEvolvedD || isStreamC3 ? 0.24 : 0.14),
           streamLen,
-          beamH * (isEvolvedD ? 0.48 : 0.28),
+          beamH * (isEvolvedD || isStreamC3 ? 0.48 : 0.28),
         );
 
         // Racing plasma surge nodes
         if (isEvolvedD || isStreamC) {
-          const spacing = isEvolvedD3 ? 115 : 130;
+          const spacing = isEvolvedD3 ? 115 : isStreamC3 ? 120 : 130;
           const offset = (s.elapsedTime * 1580) % spacing;
-          ctx.globalAlpha = str * (isEvolvedD ? 0.88 : 0.65);
+          ctx.globalAlpha = str * (isEvolvedD || isStreamC3 ? 0.88 : 0.65);
           for (let sx = startX + offset; sx < endX - 10; sx += spacing) {
             ctx.fillStyle = '#FFFFFF';
             ctx.beginPath();
-            ctx.ellipse(sx, p.y, isEvolvedD ? 19 : 14, beamH * 0.44, 0, 0, Math.PI * 2);
+            ctx.ellipse(sx, p.y, isEvolvedD || isStreamC3 ? 19 : 14, beamH * 0.44, 0, 0, Math.PI * 2);
             ctx.fill();
             if (isEvolvedD3 || isStreamC3) {
               ctx.strokeStyle = isStreamC3 ? '#67E8F9' : '#FDA4AF';
@@ -5079,23 +5060,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        // TYPE-D Over II/III: crackling electrical discharge along Mega Laser
-        if (isEvolvedD && streamLen > 30) {
-          ctx.globalAlpha = str * 0.92;
+        // TYPE-D Over II/III & TYPE-C Over III: crackling electrical discharge along Laser
+        if ((isEvolvedD || isStreamC3) && streamLen > 30) {
+          ctx.globalAlpha = str * (isStreamC3 ? 0.82 : 0.92);
           ctx.strokeStyle = '#67E8F9';
-          ctx.lineWidth = isEvolvedD3 ? 2.6 : 2.2;
+          ctx.lineWidth = isEvolvedD3 ? 2.8 : 2.1;
           const arcStep = 42;
           const phase = s.elapsedTime * 38;
           ctx.beginPath();
           ctx.moveTo(startX, p.y);
           for (let ax = startX + arcStep; ax < endX; ax += arcStep) {
-            const j = Math.sin(ax * 0.09 + phase) * beamH * (isEvolvedD3 ? 1.28 : 1.15);
+            const j = Math.sin(ax * 0.09 + phase) * beamH * (isEvolvedD3 ? 1.32 : isStreamC3 ? 1.05 : 1.15);
             ctx.lineTo(ax, p.y + j);
           }
           ctx.stroke();
 
           ctx.strokeStyle = isEvolvedD3 ? '#FDE047' : '#FFFFFF';
-          ctx.lineWidth = isEvolvedD3 ? 1.6 : 1.3;
+          ctx.lineWidth = isEvolvedD3 ? 1.7 : 1.3;
           ctx.beginPath();
           ctx.moveTo(startX, p.y);
           for (let ax = startX + 34; ax < endX; ax += 48) {
@@ -5105,78 +5086,86 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.stroke();
         }
 
-        // Muzzle Emitter: TYPE-D Over 3 gets a circular "Kamehameha-style" energy sphere emitter!
+        // Muzzle Emitter: TYPE-D Over 3 gets a full-ship circular "Kamehameha-style" energy sphere
         if (isEvolvedD3) {
-          const orbX = startX;
+          const orbX = p.x + 2;
           const orbY = p.y;
-          const orbR = (26 + Math.sin(s.elapsedTime * 34) * 3.5) * (0.72 + 0.28 * str);
+          const orbR = (48 + Math.sin(s.elapsedTime * 32) * 3.5) * (0.8 + 0.2 * str);
 
-          // Forward shockwave flare cone launching from the sphere
-          ctx.globalAlpha = str * 0.55;
+          // Wide forward shockwave flare funnel launching from the full-ship sphere
+          ctx.globalAlpha = str * 0.5;
           ctx.fillStyle = '#FDA4AF';
           ctx.beginPath();
-          ctx.moveTo(orbX, orbY - orbR * 0.95);
-          ctx.lineTo(orbX + 58, orbY - beamH * 0.6);
-          ctx.lineTo(orbX + 58, orbY + beamH * 0.6);
-          ctx.lineTo(orbX, orbY + orbR * 0.95);
+          ctx.moveTo(orbX + orbR * 0.2, orbY - orbR * 0.94);
+          ctx.lineTo(orbX + orbR + 48, orbY - beamH * 0.72);
+          ctx.lineTo(orbX + orbR + 48, orbY + beamH * 0.72);
+          ctx.lineTo(orbX + orbR * 0.2, orbY + orbR * 0.94);
           ctx.closePath();
           ctx.fill();
 
-          // Outer crimson-rose energy bloom sphere
-          ctx.globalAlpha = str * 0.36;
+          // Giant outer crimson-rose energy bloom enveloping the ship
+          ctx.globalAlpha = str * 0.34;
           ctx.fillStyle = '#F43F5E';
           ctx.beginPath();
-          ctx.arc(orbX, orbY, orbR * 1.48, 0, Math.PI * 2);
+          ctx.arc(orbX, orbY, orbR * 1.34, 0, Math.PI * 2);
           ctx.fill();
 
-          // Mid cyan-rose plasma sphere
-          ctx.globalAlpha = str * 0.85;
-          ctx.fillStyle = '#FB7185';
-          ctx.beginPath();
-          ctx.arc(orbX, orbY, orbR * 0.96, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Inner cyan-white incandescent sphere
-          ctx.globalAlpha = str * 0.95;
-          ctx.fillStyle = '#E0F2FE';
-          ctx.beginPath();
-          ctx.arc(orbX, orbY, orbR * 0.64, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.globalAlpha = str;
-          ctx.fillStyle = '#FFFFFF';
-          ctx.beginPath();
-          ctx.arc(orbX, orbY, orbR * 0.42, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Two counter-rotating tilted gyro energy rings around the sphere
+          // Radial Kamehameha energy sphere around the entire ship
+          const orbGrad = ctx.createRadialGradient(
+            orbX + 10,
+            orbY,
+            orbR * 0.12,
+            orbX,
+            orbY,
+            orbR,
+          );
+          orbGrad.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
+          orbGrad.addColorStop(0.42, 'rgba(251, 113, 133, 0.56)');
+          orbGrad.addColorStop(0.78, 'rgba(103, 232, 249, 0.42)');
+          orbGrad.addColorStop(1, 'rgba(255, 255, 255, 0.78)');
           ctx.globalAlpha = str * 0.9;
+          ctx.fillStyle = orbGrad;
+          ctx.beginPath();
+          ctx.arc(orbX, orbY, orbR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Crisp outer energy sphere shell ring
+          ctx.globalAlpha = str * 0.92;
+          ctx.strokeStyle = '#E0F2FE';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.arc(orbX, orbY, orbR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Two counter-rotating tilted gyro energy rings around the ship sphere
+          ctx.globalAlpha = str * 0.85;
           for (const tiltSign of [-1, 1]) {
             ctx.save();
             ctx.translate(orbX, orbY);
-            ctx.rotate(tiltSign * 0.58 + tiltSign * s.elapsedTime * 4.5);
+            ctx.rotate(tiltSign * 0.52 + tiltSign * s.elapsedTime * 4.2);
             ctx.strokeStyle = tiltSign > 0 ? '#67E8F9' : '#FDE047';
             ctx.lineWidth = 2.2;
             ctx.beginPath();
-            ctx.ellipse(0, 0, orbR * 1.32, orbR * 0.46, 0, 0, Math.PI * 2);
+            ctx.ellipse(0, 0, orbR * 1.24, orbR * 0.44, 0, 0, Math.PI * 2);
             ctx.stroke();
             ctx.restore();
           }
 
-          // Converging energy charge arcs & radial flares around the sphere
+          // Converging energy charge rays snapping inward into the sphere
+          ctx.globalAlpha = str * 0.88;
           ctx.strokeStyle = '#FFFFFF';
           ctx.lineWidth = 1.6;
-          for (let ray = 0; ray < 6; ray++) {
-            const ra = s.elapsedTime * 6.5 + (ray * Math.PI) / 3;
-            const inner = orbR * 0.85;
-            const outer = orbR * (1.55 + ((ray + Math.floor(s.elapsedTime * 18)) % 2) * 0.28);
+          for (let ray = 0; ray < 8; ray++) {
+            const ra = s.elapsedTime * 5.8 + (ray * Math.PI) / 4;
+            const inner = orbR * 0.86;
+            const outer = orbR * (1.36 + ((ray + Math.floor(s.elapsedTime * 18)) % 2) * 0.22);
             ctx.beginPath();
             ctx.moveTo(orbX + Math.cos(ra) * outer, orbY + Math.sin(ra) * outer);
             ctx.lineTo(orbX + Math.cos(ra) * inner, orbY + Math.sin(ra) * inner);
             ctx.stroke();
           }
         } else {
-          const flareR = (isEvolvedD ? 21 : isStreamD ? 11 : isStreamC3 ? 16 : 12) * pulseWave * str;
+          const flareR = (isEvolvedD ? 21 : isStreamD ? 11 : isStreamC3 ? 18 : 12) * pulseWave * str;
           ctx.globalAlpha = str * (isEvolvedD || isStreamC3 ? 0.95 : 0.65);
           ctx.fillStyle = isStreamC && !isStreamD ? '#67E8F9' : '#FDA4AF';
           ctx.beginPath();
@@ -6324,40 +6313,61 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.restore();
         }
 
-        // TYPE-D Over II/III: circular crackling energy defense field while firing
+        // TYPE-D Over II/III: pure visual circular energy field / Kamehameha sphere around entire ship (no proximity damage)
         if (s.dFieldStrength > 0.04 && s.playerDyingTimer === 0) {
           const ds = s.dFieldStrength;
-          const baseR = overLv >= 3 ? 52 : 44;
-          const r = baseR + Math.sin(s.elapsedTime * 28) * 2.5;
+          const isD3 = overLv >= 3;
+          const r = (isD3 ? 48 : 42) + Math.sin(s.elapsedTime * 32) * (isD3 ? 3.5 : 2.2);
+          const cx = isD3 ? 2 : 0;
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
-          ctx.globalAlpha = ds * (overLv >= 3 ? 0.3 : 0.24);
-          ctx.fillStyle = '#F43F5E';
-          ctx.beginPath();
-          ctx.arc(0, 0, r, 0, Math.PI * 2);
-          ctx.fill();
 
-          ctx.globalAlpha = ds * 0.78;
-          ctx.strokeStyle = '#67E8F9';
-          ctx.lineWidth = overLv >= 3 ? 2.2 : 1.8;
-          ctx.beginPath();
-          const steps = 16;
-          for (let k = 0; k <= steps; k++) {
-            const ang = (k * Math.PI * 2) / steps + s.elapsedTime * 7;
-            const jitter =
-              Math.sin(s.elapsedTime * 48 + k * 2.7) * (overLv >= 3 ? 4.4 : 3.5);
-            const rx = Math.cos(ang) * (r + jitter);
-            const ry = Math.sin(ang) * (r + jitter);
-            if (k === 0) ctx.moveTo(rx, ry);
-            else ctx.lineTo(rx, ry);
-          }
-          ctx.stroke();
+          if (isD3) {
+            // Front-layer spherical energy sheen & shock rim wrapping the entire ship
+            const sphereSheen = ctx.createRadialGradient(cx + 12, 0, r * 0.2, cx, 0, r);
+            sphereSheen.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+            sphereSheen.addColorStop(0.62, 'rgba(251, 113, 133, 0.2)');
+            sphereSheen.addColorStop(0.88, 'rgba(103, 232, 249, 0.42)');
+            sphereSheen.addColorStop(1, 'rgba(255, 255, 255, 0.68)');
+            ctx.globalAlpha = ds * 0.85;
+            ctx.fillStyle = sphereSheen;
+            ctx.beginPath();
+            ctx.arc(cx, 0, r, 0, Math.PI * 2);
+            ctx.fill();
 
-          if (overLv >= 3) {
-            ctx.globalAlpha = ds * 0.55;
-            ctx.strokeStyle = '#FDE047';
-            ctx.lineWidth = 1.4;
-            drawRegularPolygon(ctx, 0, 0, r * 0.88, 8, -s.elapsedTime * 4.2);
+            ctx.globalAlpha = ds * 0.92;
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            ctx.arc(cx, 0, r, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.globalAlpha = ds * 0.72;
+            ctx.strokeStyle = '#67E8F9';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(cx, 0, r * 1.12, 0, Math.PI * 2);
+            ctx.stroke();
+          } else {
+            ctx.globalAlpha = ds * 0.22;
+            ctx.fillStyle = '#F43F5E';
+            ctx.beginPath();
+            ctx.arc(cx, 0, r, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.globalAlpha = ds * 0.72;
+            ctx.strokeStyle = '#67E8F9';
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            const steps = 16;
+            for (let k = 0; k <= steps; k++) {
+              const ang = (k * Math.PI * 2) / steps + s.elapsedTime * 7;
+              const jitter = Math.sin(s.elapsedTime * 48 + k * 2.7) * 3.4;
+              const rx = Math.cos(ang) * (r + jitter);
+              const ry = Math.sin(ang) * (r + jitter);
+              if (k === 0) ctx.moveTo(rx, ry);
+              else ctx.lineTo(rx, ry);
+            }
             ctx.stroke();
           }
           ctx.restore();

@@ -18,7 +18,6 @@ import {
   Trophy,
   Volume2,
   VolumeX,
-  Wrench,
   X,
 } from 'lucide-react';
 import {COURSES, UPGRADE_PATTERNS, WEAPONS} from '../game/data';
@@ -154,12 +153,6 @@ export const GameView: React.FC = () => {
   const [selectedDifficulty, setSelectedDifficulty] =
     useState<DifficultyMode>('normal');
   const [revengeMode, setRevengeMode] = useState(false);
-  const [debugMode, setDebugMode] = useState(false);
-  const [debugStartStage, setDebugStartStage] = useState<number>(8);
-  const [debugStartHalf, setDebugStartHalf] = useState<1 | 2>(2);
-  const [debugStartAtBoss, setDebugStartAtBoss] = useState<boolean>(false);
-  const [debugWeaponLv, setDebugWeaponLv] = useState<number>(10);
-  const [debugOverLevel, setDebugOverLevel] = useState<0 | 1 | 2 | 3>(3);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [highScoresOpen, setHighScoresOpen] = useState(false);
   const [collectionOpen, setCollectionOpen] = useState(false);
@@ -550,10 +543,9 @@ export const GameView: React.FC = () => {
     if (isMobileViewportDevice()) {
       void enterImmersiveFullscreen();
     }
-    const effectivePattern =
-      debugMode || isPatternUnlocked(selectedPattern, progress)
-        ? selectedPattern
-        : 'missile_guard';
+    const effectivePattern = isPatternUnlocked(selectedPattern, progress)
+      ? selectedPattern
+      : 'missile_guard';
     if (effectivePattern !== selectedPattern) {
       setSelectedPattern(effectivePattern);
     }
@@ -562,24 +554,10 @@ export const GameView: React.FC = () => {
       effectivePattern,
       selectedCourse,
       selectedDifficulty,
-      debugMode
-        ? {
-            startStage: debugStartStage,
-            startHalf: debugStartHalf,
-            startAtBoss: debugStartAtBoss,
-            weaponPowerLevel: debugWeaponLv,
-            overLevel: debugOverLevel,
-          }
-        : undefined,
+      undefined,
       revengeMode,
     );
   }, [
-    debugMode,
-    debugOverLevel,
-    debugStartAtBoss,
-    debugStartHalf,
-    debugStartStage,
-    debugWeaponLv,
     enterImmersiveFullscreen,
     progress,
     revengeMode,
@@ -1706,7 +1684,7 @@ export const GameView: React.FC = () => {
                         pid,
                         progress,
                       );
-                      const unlocked = debugMode || unlockStatus.unlocked;
+                      const unlocked = unlockStatus.unlocked;
                       const active = unlocked && selectedPattern === pid;
                       return (
                         <button
@@ -1751,11 +1729,6 @@ export const GameView: React.FC = () => {
                             </div>
                             {unlocked ? (
                               <div className="flex items-center gap-1">
-                                {!unlockStatus.unlocked && debugMode && (
-                                  <span className="px-1.5 py-0.5 rounded bg-fuchsia-950/80 border border-fuchsia-400/50 text-[9px] font-mono text-fuchsia-300 mr-1">
-                                    DEBUG
-                                  </span>
-                                )}
                                 {pat.steps.slice(0, 4).map((step, i) => (
                                   <React.Fragment key={`${pid}-${i}`}>
                                     {i > 0 && (
@@ -1797,118 +1770,6 @@ export const GameView: React.FC = () => {
               )}
             </div>
 
-            {/* Temporary Debug Launch Bar */}
-            {debugMode && (
-              <div className="rounded-xl border border-fuchsia-500/45 bg-fuchsia-950/20 p-3 flex flex-wrap items-center gap-3 text-[11px] font-mono">
-                <span className="font-bold text-fuchsia-300 tracking-wider">
-                  DEBUG LAUNCH
-                </span>
-
-                <div className="flex items-center gap-1">
-                  <span className="text-slate-400 mr-1">STAGE</span>
-                  {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setDebugStartStage(st)}
-                      className={`px-2 py-1 rounded border cursor-pointer transition-colors ${
-                        debugStartStage === st
-                          ? 'bg-fuchsia-500 text-slate-950 border-fuchsia-300 font-bold'
-                          : 'bg-slate-900/80 text-slate-300 border-slate-700 hover:border-fuchsia-400/60'
-                      }`}
-                    >
-                      {st === 9 ? 'END' : st}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <span className="text-slate-400 mr-1">POS</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDebugStartAtBoss(false);
-                      setDebugStartHalf(1);
-                    }}
-                    className={`px-2 py-1 rounded border cursor-pointer ${
-                      !debugStartAtBoss && debugStartHalf === 1
-                        ? 'bg-cyan-400 text-slate-950 border-cyan-300 font-bold'
-                        : 'bg-slate-900/80 text-slate-300 border-slate-700'
-                    }`}
-                  >
-                    前半
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDebugStartAtBoss(false);
-                      setDebugStartHalf(2);
-                    }}
-                    className={`px-2 py-1 rounded border cursor-pointer ${
-                      !debugStartAtBoss && debugStartHalf === 2
-                        ? 'bg-cyan-400 text-slate-950 border-cyan-300 font-bold'
-                        : 'bg-slate-900/80 text-slate-300 border-slate-700'
-                    }`}
-                  >
-                    後半
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDebugStartAtBoss(true)}
-                    className={`px-2 py-1 rounded border cursor-pointer ${
-                      debugStartAtBoss
-                        ? 'bg-rose-500 text-white border-rose-300 font-bold'
-                        : 'bg-slate-900/80 text-slate-300 border-slate-700'
-                    }`}
-                  >
-                    BOSS
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <span className="text-slate-400 mr-1">LV</span>
-                  {[1, 5, 10].map((lv) => (
-                    <button
-                      key={lv}
-                      type="button"
-                      onClick={() => {
-                        setDebugWeaponLv(lv);
-                        if (lv < 10) setDebugOverLevel(0);
-                      }}
-                      className={`px-2 py-1 rounded border cursor-pointer ${
-                        debugWeaponLv === lv && debugOverLevel === 0
-                          ? 'bg-emerald-400 text-slate-950 border-emerald-300 font-bold'
-                          : 'bg-slate-900/80 text-slate-300 border-slate-700'
-                      }`}
-                    >
-                      {lv}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <span className="text-slate-400 mr-1">OVER</span>
-                  {([0, 1, 2, 3] as const).map((ov) => (
-                    <button
-                      key={ov}
-                      type="button"
-                      onClick={() => {
-                        setDebugOverLevel(ov);
-                        if (ov > 0) setDebugWeaponLv(10);
-                      }}
-                      className={`px-2 py-1 rounded border cursor-pointer ${
-                        debugOverLevel === ov
-                          ? 'bg-amber-400 text-slate-950 border-amber-300 font-bold'
-                          : 'bg-slate-900/80 text-slate-300 border-slate-700'
-                      }`}
-                    >
-                      {ov === 0 ? 'OFF' : ov === 1 ? 'I' : ov === 2 ? 'II' : 'III'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
               <div className="flex flex-wrap items-center gap-3">
                 <div className="inline-flex items-center p-1 rounded-lg bg-slate-950/90 border border-slate-800">
@@ -1948,26 +1809,6 @@ export const GameView: React.FC = () => {
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>REVENGE</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const next = !debugMode;
-                    setDebugMode(next);
-                    if (!next && !isPatternUnlocked(selectedPattern, progress)) {
-                      setSelectedPattern('missile_guard');
-                    }
-                  }}
-                  aria-pressed={debugMode}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-mono font-bold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    debugMode
-                      ? 'bg-fuchsia-500/20 border-fuchsia-400 text-fuchsia-300'
-                      : 'bg-slate-950/90 border-slate-800 text-slate-400 hover:text-fuchsia-300 hover:border-fuchsia-400/50'
-                  }`}
-                >
-                  <Wrench className="w-3.5 h-3.5" />
-                  <span>DEBUG</span>
                 </button>
 
                 {revengeMode && (
