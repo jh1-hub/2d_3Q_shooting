@@ -269,9 +269,25 @@ export const ENEMIES: Record<EnemyTypeId, EnemyResource> = {
 };
 
 export const COURSES: Record<CourseId, CourseResource> = {
+  orbital: {
+    id: 'orbital',
+    code: 'COURSE 01',
+    name: 'ORBITAL RING',
+    quizCategoryLabel: '全カテゴリ出題',
+    accentColor: '#A78BFA',
+    skyTop: '#070614',
+    skyBottom: '#1B1136',
+    horizonColor: '#8B5CF6',
+    buildingColor: '#100C26',
+    scrollSpeed: 185,
+    stageDurationSec: 38,
+    enemyPool: ['interceptor', 'insect', 'turret', 'heavy', 'heli'],
+    bossName: 'AETHER-CITADEL',
+    bossShape: 'citadel',
+  },
   neon_city: {
     id: 'neon_city',
-    code: 'COURSE 01',
+    code: 'COURSE 02',
     name: 'NEON SKYWAY',
     quizCategoryLabel: '企業活動と情報処理',
     accentColor: '#22D3EE',
@@ -287,7 +303,7 @@ export const COURSES: Record<CourseId, CourseResource> = {
   },
   foundry: {
     id: 'foundry',
-    code: 'COURSE 02',
+    code: 'COURSE 03',
     name: 'MAGMA FOUNDRY',
     quizCategoryLabel: 'コンピュータシステムと情報通信ネットワーク',
     accentColor: '#F59E0B',
@@ -303,7 +319,7 @@ export const COURSES: Record<CourseId, CourseResource> = {
   },
   cyber_vault: {
     id: 'cyber_vault',
-    code: 'COURSE 03',
+    code: 'COURSE 04',
     name: 'DATA MATRIX',
     quizCategoryLabel: '情報の集計と分析',
     accentColor: '#34D399',
@@ -316,21 +332,5 @@ export const COURSES: Record<CourseId, CourseResource> = {
     enemyPool: ['insect', 'insect', 'interceptor', 'drone', 'turret'],
     bossName: 'NEXUS-MANTIS',
     bossShape: 'mantis',
-  },
-  orbital: {
-    id: 'orbital',
-    code: 'COURSE 04',
-    name: 'ORBITAL RING',
-    quizCategoryLabel: '全カテゴリ出題',
-    accentColor: '#A78BFA',
-    skyTop: '#070614',
-    skyBottom: '#1B1136',
-    horizonColor: '#8B5CF6',
-    buildingColor: '#100C26',
-    scrollSpeed: 185,
-    stageDurationSec: 38,
-    enemyPool: ['interceptor', 'insect', 'turret', 'heavy', 'heli'],
-    bossName: 'AETHER-CITADEL',
-    bossShape: 'citadel',
   },
 };

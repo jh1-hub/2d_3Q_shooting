@@ -20,7 +20,39 @@ export const LOGICAL_W = 1280;
 export const LOGICAL_H = 720;
 
 const MAX_WEAPON_LEVEL = 10;
-const INITIAL_SHIELD_SCORE_REQ = 50000;
+const INITIAL_SHIELD_SCORE_REQ = 28000;
+const OVER_MILESTONE_SCORE_REQS = [28000, 48000, 650000] as const;
+const POST_OVER_MAX_SCORE_REQ = 150000;
+
+function getShieldScoreReqForMilestone(milestoneCount: number): number {
+  if (milestoneCount < OVER_MILESTONE_SCORE_REQS.length) {
+    return OVER_MILESTONE_SCORE_REQS[Math.max(0, milestoneCount)];
+  }
+  return POST_OVER_MAX_SCORE_REQ;
+}
+
+function formatOverUpgradeLabel(
+  overLevel: 0 | 1 | 2 | 3,
+  shield: number,
+  maxShield: number,
+  shieldScoreProgress: number,
+  shieldScoreRequired: number,
+): string {
+  const rem = Math.max(0, shieldScoreRequired - shieldScoreProgress).toLocaleString();
+  const shieldHint = shield < maxShield ? 'SHIELD +1 & ' : '';
+  if (overLevel === 0) {
+    return `${shieldHint}OVER I (${rem} PTS)`;
+  }
+  if (overLevel === 1) {
+    return `OVER I ★ · 次回 ${shieldHint}OVER II (${rem} PTS)`;
+  }
+  if (overLevel === 2) {
+    return `OVER II ★★ · 次回 ${shieldHint}OVER III (${rem} PTS)`;
+  }
+  return shield < maxShield
+    ? `OVER MAX ★★★ · SHIELD +1 (${rem} PTS)`
+    : `OVER MAX ★★★ (次回 ${rem} PTS)`;
+}
 
 const QUIZ_TIME_LIMIT_SEC = 30;
 const GATE_START_X = 120;
@@ -145,6 +177,8 @@ interface BulletEntity {
   level?: number;
   homing?: boolean;
   evolved?: boolean;
+  overTier?: number;
+  crossAmp?: number;
 }
 
 interface EnemyBulletEntity {
@@ -279,7 +313,10 @@ interface FloatingText {
 
 export interface DebugRunConfig {
   startStage?: number;
+  startHalf?: 1 | 2;
+  startAtBoss?: boolean;
   weaponPowerLevel?: number;
+  overLevel?: 0 | 1 | 2 | 3;
 }
 
 export interface GameEngineHandle {
@@ -408,6 +445,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     shieldScoreProgress: 0,
     shieldScoreRequired: INITIAL_SHIELD_SCORE_REQ,
     postMaxShieldMilestones: 0,
+    overLevel: 0 as 0 | 1 | 2 | 3,
     hiddenEvolutionUnlocked: false,
     combo: 0,
     comboTimer: 0,
@@ -543,6 +581,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         s.shieldScoreProgress = 0;
         s.shieldScoreRequired = INITIAL_SHIELD_SCORE_REQ;
         s.postMaxShieldMilestones = 0;
+        s.overLevel = 0;
         s.hiddenEvolutionUnlocked = false;
         s.combo = 0;
         s.comboTimer = 0;
@@ -558,14 +597,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           s.endlessLoop = 0;
           s.stageNumber = Math.max(1, Math.min(8, reqStage));
         }
-        s.stageHalf = 1;
+        s.stageHalf = debugConfig?.startAtBoss ? 2 : (debugConfig?.startHalf ?? 1);
         s.itemsEnabled = true;
         s.scoreRecordedForRun = false;
         s.stageTimer = 0;
         s.spawnTimer = 0.7;
         s.itemTimer = 1.4;
-        s.bossSpawnedForStage = false;
-        s.bossIntroTimer = 0;
+        s.bossSpawnedForStage = Boolean(debugConfig?.startAtBoss);
+        s.bossIntroTimer = debugConfig?.startAtBoss ? 0.9 : 0;
         s.bossDyingTimer = 0;
         s.bossExplosionBurstTimer = 0;
         s.playerDyingTimer = 0;
@@ -576,12 +615,30 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         s.usedQuizIds.clear();
         s.quizAnsweredCorrect = 0;
         s.quizTotalAnswered = 0;
-        s.quizPhase = 'selecting';
-        s.quizQuestion = pickNextQuizQuestion(
-          s.usedQuizIds,
-          courseId,
-          s.revengeMode,
-        );
+        if (debugConfig?.startAtBoss) {
+          const bossCourse = COURSES[courseId];
+          s.quizPhase = 'none';
+          s.quizQuestion = null;
+          s.player.x = 180;
+          s.player.y = LOGICAL_H / 2;
+          s.player.prevX = 180;
+          s.player.prevY = LOGICAL_H / 2;
+          s.warningText = s.isEndless
+            ? `${bossCourse.bossName} Ω-1`
+            : s.stageNumber >= 2
+              ? `${bossCourse.bossName} MK-${s.stageNumber}`
+              : bossCourse.bossName;
+          s.warningTimer = 2.4;
+        } else {
+          s.quizPhase = 'selecting';
+          s.quizQuestion = pickNextQuizQuestion(
+            s.usedQuizIds,
+            courseId,
+            s.revengeMode,
+          );
+          s.warningTimer = 0;
+          s.warningText = null;
+        }
         s.quizTimer = QUIZ_TIME_LIMIT_SEC;
         s.quizPrepareTimer = 0;
         s.quizSelectLockTimer = 0.35;
@@ -592,8 +649,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         s.laserStreamStrength = 0;
         s.dFieldStrength = 0;
         s.dFieldSparkTimer = 0;
-        s.warningTimer = 0;
-        s.warningText = null;
         s.shakeTimer = 0;
         s.shakeIntensity = 0;
         s.bullets = [];
@@ -605,7 +660,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         s.particles = [];
         s.floatingTexts = [];
 
-        const debugPower = debugConfig?.weaponPowerLevel;
+        const requestedOver =
+          debugConfig?.overLevel ??
+          ((debugConfig?.weaponPowerLevel ?? 0) >= 11 ? 2 : 0);
+        const debugPower =
+          requestedOver > 0 ? MAX_WEAPON_LEVEL : debugConfig?.weaponPowerLevel;
         if (debugPower && debugPower > 1) {
           const targetLv = Math.min(MAX_WEAPON_LEVEL, Math.max(1, debugPower));
           let req = 40;
@@ -657,9 +716,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               );
             }
           }
-          if (debugPower >= 11) {
-            s.hiddenEvolutionUnlocked = true;
-            s.postMaxShieldMilestones = 2;
+          if (requestedOver > 0) {
+            const clampedOver = Math.min(3, Math.max(0, requestedOver)) as
+              | 0
+              | 1
+              | 2
+              | 3;
+            s.overLevel = clampedOver;
+            s.postMaxShieldMilestones = clampedOver;
+            s.hiddenEvolutionUnlocked = clampedOver >= 2;
+            s.shieldScoreRequired = getShieldScoreReqForMilestone(clampedOver);
           }
         }
 
@@ -1054,7 +1120,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (delta >= 0) {
         s.score += delta;
 
-        // LV10 MAX到達後は、青天井に増加する要求スコア達成ごとにシールド回復＆2回目で隠し強化解放
+        // LV10 MAX到達後はスコア達成ごとに3段階のOVER強化 (I → II → III MAX) とシールド回復を行う
         if (s.level >= MAX_WEAPON_LEVEL) {
           s.shieldScoreProgress += delta;
           if (s.shieldScoreProgress >= s.shieldScoreRequired) {
@@ -1063,29 +1129,57 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               s.player.shield = Math.min(s.player.maxShield, s.player.shield + 1);
             }
             s.postMaxShieldMilestones += 1;
+            const prevOver = s.overLevel;
+            s.overLevel = Math.min(3, s.postMaxShieldMilestones) as 0 | 1 | 2 | 3;
+            s.hiddenEvolutionUnlocked = s.overLevel >= 2;
             s.shieldScoreProgress = 0;
-            s.shieldScoreRequired = Math.round(
-              s.shieldScoreRequired * 1.6 + 20000,
-            );
-            const justUnlockedHidden =
-              !s.hiddenEvolutionUnlocked && s.postMaxShieldMilestones >= 2;
-            if (justUnlockedHidden) {
-              s.hiddenEvolutionUnlocked = true;
+            s.shieldScoreRequired = getShieldScoreReqForMilestone(s.postMaxShieldMilestones);
+            const pat = UPGRADE_PATTERNS[s.patternId];
+
+            if (prevOver < 3 && s.overLevel === 3) {
               synthAudio.playLevelUp();
-              s.lastUpgradeBanner = `HIDDEN EVOLUTION: ${UPGRADE_PATTERNS[s.patternId].name} OVERDRIVE!!`;
-              s.upgradeBannerTimer = 3.6;
-              spawnParticles(s.player.x, s.player.y, '#FDE047', 30, 260, true);
+              triggerShake(7, 0.25);
+              s.lastUpgradeBanner = `OVER MAX (III/III): ${pat.name} 最終強化解放!!`;
+              s.upgradeBannerTimer = 3.8;
+              spawnParticles(s.player.x, s.player.y, pat.accent, 34, 280, true);
+              spawnParticles(s.player.x, s.player.y, '#FFFFFF', 18, 230, true);
+              s.floatingTexts.push({
+                x: s.player.x,
+                y: s.player.y - 42,
+                text: 'OVER MAX!! FINAL FORM',
+                color: '#FDE047',
+                life: 2.2,
+                big: true,
+              });
+            } else if (prevOver < 2 && s.overLevel === 2) {
+              synthAudio.playLevelUp();
+              s.lastUpgradeBanner = `OVER II (II/III): ${pat.name} 隠し武装覚醒!!`;
+              s.upgradeBannerTimer = 3.5;
+              spawnParticles(s.player.x, s.player.y, '#FDE047', 28, 250, true);
               s.floatingTexts.push({
                 x: s.player.x,
                 y: s.player.y - 38,
-                text: 'OVERDRIVE UNLOCKED!!',
+                text: 'OVER II UNLOCKED!!',
                 color: '#FDE047',
                 life: 2.0,
                 big: true,
               });
+            } else if (prevOver < 1 && s.overLevel === 1) {
+              synthAudio.playLevelUp();
+              s.lastUpgradeBanner = `OVER I (I/III): ${pat.name} リミッター解除!`;
+              s.upgradeBannerTimer = 3.2;
+              spawnParticles(s.player.x, s.player.y, '#38BDF8', 24, 230, true);
+              s.floatingTexts.push({
+                x: s.player.x,
+                y: s.player.y - 36,
+                text: 'OVER I UNLOCKED!',
+                color: '#38BDF8',
+                life: 1.8,
+                big: true,
+              });
             } else if (recoveredShield) {
               synthAudio.playShieldRecover();
-              s.lastUpgradeBanner = `SCORE BONUS: SHIELD +1 (NEXT ${s.shieldScoreRequired.toLocaleString()})`;
+              s.lastUpgradeBanner = `OVER MAX BONUS: SHIELD +1 (NEXT ${s.shieldScoreRequired.toLocaleString()})`;
               s.upgradeBannerTimer = 3.0;
               spawnParticles(s.player.x, s.player.y, '#60A5FA', 22, 230, true);
               s.floatingTexts.push({
@@ -1097,14 +1191,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               });
             } else {
               synthAudio.playShieldRecover();
-              s.lastUpgradeBanner = `OVERDRIVE CHARGE 1/2 (NEXT ${s.shieldScoreRequired.toLocaleString()})`;
-              s.upgradeBannerTimer = 2.8;
-              spawnParticles(s.player.x, s.player.y, '#22D3EE', 18, 210, true);
+              s.lastUpgradeBanner = `OVER MAX CHARGE (NEXT ${s.shieldScoreRequired.toLocaleString()})`;
+              s.upgradeBannerTimer = 2.6;
+              spawnParticles(s.player.x, s.player.y, pat.accent, 18, 210, true);
               s.floatingTexts.push({
                 x: s.player.x,
                 y: s.player.y - 34,
-                text: 'LIMIT BREAK 1/2',
-                color: '#22D3EE',
+                text: 'OVER BONUS',
+                color: pat.accent,
                 life: 1.5,
               });
             }
@@ -1260,9 +1354,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         totalXp += s.xp;
       }
 
-      const lostHiddenEvo = s.hiddenEvolutionUnlocked;
-      s.hiddenEvolutionUnlocked = false;
-      s.postMaxShieldMilestones = 0;
+      const prevOverLevel = s.overLevel;
 
       if (totalXp <= 0) return;
 
@@ -1279,26 +1371,50 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       s.level = newLevel;
       s.xpToNext = newReq;
       s.xp = newLevel >= MAX_WEAPON_LEVEL ? newReq : rem;
-      // 注意: s.shieldScoreProgress と s.shieldScoreRequired は維持（リセットしない）
+
+      if (newLevel < MAX_WEAPON_LEVEL) {
+        s.overLevel = 0;
+        s.postMaxShieldMilestones = 0;
+        s.hiddenEvolutionUnlocked = false;
+        s.shieldScoreRequired = INITIAL_SHIELD_SCORE_REQ;
+        s.shieldScoreProgress = Math.min(
+          s.shieldScoreProgress,
+          INITIAL_SHIELD_SCORE_REQ - 1,
+        );
+      } else if (prevOverLevel > 0) {
+        const nextOver = Math.max(0, prevOverLevel - 1) as 0 | 1 | 2 | 3;
+        s.overLevel = nextOver;
+        s.postMaxShieldMilestones = nextOver;
+        s.hiddenEvolutionUnlocked = nextOver >= 2;
+        s.shieldScoreRequired = getShieldScoreReqForMilestone(nextOver);
+        s.shieldScoreProgress = Math.min(
+          s.shieldScoreProgress,
+          s.shieldScoreRequired - 1,
+        );
+      }
+
+      const lostOver = s.overLevel < prevOverLevel;
 
       if (newLevel < prevLevel) {
         rebuildLoadoutForLevel(newLevel);
-        s.lastUpgradeBanner = `PENALTY: ${lostHiddenEvo ? '隠し強化解除 · ' : ''}LV.${prevLevel} → LV.${newLevel} (EXP -20%)`;
+        s.lastUpgradeBanner = `PENALTY: ${prevOverLevel > 0 ? 'OVER解除 · ' : ''}LV.${prevLevel} → LV.${newLevel} (EXP -20%)`;
         s.upgradeBannerTimer = 3.2;
         s.floatingTexts.push({
           x: s.player.x,
           y: s.player.y - 64,
-          text: lostHiddenEvo ? `OVERDRIVE LOST · LV.${newLevel}` : `LEVEL DOWN LV.${newLevel}`,
+          text: prevOverLevel > 0 ? `OVER LOST · LV.${newLevel}` : `LEVEL DOWN LV.${newLevel}`,
           color: '#FB7185',
           life: 2.0,
         });
-      } else if (lostHiddenEvo) {
-        s.lastUpgradeBanner = 'PENALTY: 隠し強化解除 (EXP -20%)';
+      } else if (lostOver) {
+        const overDownText =
+          s.overLevel > 0 ? `OVER ${prevOverLevel} → OVER ${s.overLevel}` : 'OVER I 解除';
+        s.lastUpgradeBanner = `PENALTY: ${overDownText} (EXP -20%)`;
         s.upgradeBannerTimer = 3.0;
         s.floatingTexts.push({
           x: s.player.x,
           y: s.player.y - 64,
-          text: 'OVERDRIVE LOST · EXP -20%',
+          text: `${overDownText} · EXP -20%`,
           color: '#FB7185',
           life: 1.9,
         });
@@ -1321,13 +1437,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const nextStep =
         !isMaxLevel && s.upgradeIndex < pattern.steps.length
           ? pattern.steps[s.upgradeIndex].label
-          : s.hiddenEvolutionUnlocked
-            ? s.player.shield < s.player.maxShield
-              ? `OVERDRIVE ★ · SHIELD +1 (${(s.shieldScoreRequired - s.shieldScoreProgress).toLocaleString()} PTS)`
-              : `OVERDRIVE ★ (次回 ${s.shieldScoreRequired.toLocaleString()} PTS)`
-            : s.player.shield < s.player.maxShield
-              ? `SHIELD +1 (${(s.shieldScoreRequired - s.shieldScoreProgress).toLocaleString()} PTS)`
-              : `LV MAX (次回 ${s.shieldScoreRequired.toLocaleString()} PTS)`;
+          : formatOverUpgradeLabel(
+              s.overLevel,
+              s.player.shield,
+              s.player.maxShield,
+              s.shieldScoreProgress,
+              s.shieldScoreRequired,
+            );
       const activeBossQuiz =
         s.boss && s.boss.quizState !== 'none' && s.boss.quizQuestion ? s.boss : null;
       const activeQuizQuestion = activeBossQuiz
@@ -1351,6 +1467,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         xpToNext: s.xpToNext,
         shieldScoreProgress: s.shieldScoreProgress,
         shieldScoreRequired: s.shieldScoreRequired,
+        overLevel: s.overLevel,
         hiddenEvolution: s.hiddenEvolutionUnlocked,
         postMaxShieldMilestones: s.postMaxShieldMilestones,
         combo: s.combo,
@@ -1797,8 +1914,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const s = simRef.current;
       const p = s.player;
       const tpl = WEAPONS[weaponId];
-      const dmg = Math.round(tpl.baseDamage * (1 + (lv - 1) * 0.25) * p.damageMult);
+      const overLv = s.overLevel;
+      const overDmgMult =
+        overLv >= 3 ? 1.12 : overLv === 2 ? 1.06 : overLv === 1 ? 1.03 : 1;
+      const dmg = Math.round(
+        tpl.baseDamage * (1 + (lv - 1) * 0.25) * p.damageMult * overDmgMult,
+      );
       const sz = p.bulletSizeMult;
+      const droneLv = s.weapons.drone ?? 0;
+      const getDronePos = (idx: number, total: number) => {
+        const ang = s.elapsedTime * 2.6 + (idx * Math.PI * 2) / Math.max(1, total);
+        return {
+          dx: p.x - 16 + Math.cos(ang) * 44,
+          dy: p.y + Math.sin(ang) * 44,
+        };
+      };
 
       if (weaponId === 'normal') {
         s.bullets.push({
@@ -1816,6 +1946,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           hitIds: new Set(),
           age: 0,
           maxAge: 1.8,
+          overTier: overLv,
         });
         synthAudio.playShoot('normal');
       } else if (weaponId === 'twin') {
@@ -1834,6 +1965,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             hitIds: new Set(),
             age: 0,
             maxAge: 1.8,
+            overTier: overLv,
           });
         }
         synthAudio.playShoot('normal');
@@ -1846,20 +1978,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             vx: Math.cos(ang) * tpl.bulletSpeed,
             vy: Math.sin(ang) * tpl.bulletSpeed,
             damage: dmg,
-            radius: (5.4 + (lv - 1) * 0.4) * sz,
-            color: tpl.color,
+            radius: (5.4 + (lv - 1) * 0.4 + (overLv >= 3 ? 0.8 : 0)) * sz,
+            color: overLv >= 3 ? '#34D399' : tpl.color,
             kind: 'normal',
             pierce: 1,
             hitIds: new Set(),
             age: 0,
             maxAge: 1.8,
+            overTier: overLv,
           });
         }
         synthAudio.playShoot('normal');
       } else if (weaponId === 'cross_laser') {
-        const isEvolvedA =
-          s.hiddenEvolutionUnlocked && s.patternId === 'missile_guard';
-        const crossDmg = isEvolvedA ? Math.round(dmg * 1.25) : dmg;
+        const isEvolvedA = overLv >= 2 && s.patternId === 'missile_guard';
+        const crossDmg = isEvolvedA
+          ? Math.round(dmg * (overLv >= 3 ? 1.24 : 1.18))
+          : dmg;
         for (const sign of [-1, 1]) {
           s.bullets.push({
             id: s.nextId++,
@@ -1880,6 +2014,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             beamHalfLen: 105 + lv * 12,
             level: lv,
             evolved: isEvolvedA,
+            overTier: overLv,
+            crossAmp: 28 + (lv - 1) * 3,
           });
         }
         synthAudio.playShoot('laser');
@@ -1894,13 +2030,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               vx: Math.cos(ang) * speed,
               vy: Math.sin(ang) * speed,
               damage: dmg,
-              radius: 5.5 * sz,
+              radius: (overLv >= 3 ? 6.4 : 5.5) * sz,
               color: tpl.color,
               kind: 'back_shot',
               pierce: 1,
               hitIds: new Set(),
               age: 0,
               maxAge: 1.6,
+              overTier: overLv,
             });
           }
         } else {
@@ -1920,29 +2057,32 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               hitIds: new Set(),
               age: 0,
               maxAge: 1.6,
+              overTier: overLv,
             });
           }
         }
         synthAudio.playShoot('normal');
       } else if (weaponId === 'laser') {
-        const isEvolvedC =
-          s.hiddenEvolutionUnlocked && s.patternId === 'balance';
-        const isEvolvedD =
-          s.hiddenEvolutionUnlocked && s.patternId === 'pierce';
+        const isEvolvedC = overLv >= 2 && s.patternId === 'balance';
+        const isEvolvedD = overLv >= 2 && s.patternId === 'pierce';
         const beamHalfLen = isEvolvedC
           ? 245 + lv * 45
           : 115 + lv * 55 + (lv >= 4 ? 95 : 0);
         const beamRadius =
-          (isEvolvedC ? 9.5 + (lv - 1) * 4.2 : 8.5 + (lv - 1) * 5.2) * sz;
+          (isEvolvedC
+            ? 9.5 + (lv - 1) * 4.2
+            : 8.5 + (lv - 1) * 5.2 + (overLv >= 3 && s.patternId === 'pierce' ? 2.5 : 0)) *
+          sz;
+        const laserDmg = isEvolvedC ? Math.round(dmg * 0.58) : dmg;
         s.bullets.push({
           id: s.nextId++,
           x: p.x + 26 + beamHalfLen,
           y: p.y,
           vx: tpl.bulletSpeed,
           vy: 0,
-          damage: dmg,
+          damage: laserDmg,
           radius: beamRadius,
-          color: tpl.color,
+          color: isEvolvedC ? '#38BDF8' : tpl.color,
           kind: 'laser',
           pierce: 99,
           hitIds: new Set(),
@@ -1951,34 +2091,90 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           beamHalfLen,
           level: lv,
           evolved: isEvolvedC || isEvolvedD,
+          overTier: overLv,
         });
+
+        // TYPE-C Final Evolution (Over 3): Options also fire mini Azure Laser beams
+        if (s.patternId === 'balance' && overLv >= 3 && droneLv > 0) {
+          const miniHalfLen = 96;
+          const miniLaserDmg = Math.max(4, Math.round(dmg * 0.24));
+          for (let i = 0; i < droneLv; i++) {
+            const {dx, dy} = getDronePos(i, droneLv);
+            s.bullets.push({
+              id: s.nextId++,
+              x: dx + 14 + miniHalfLen,
+              y: dy,
+              vx: tpl.bulletSpeed,
+              vy: 0,
+              damage: miniLaserDmg,
+              radius: 4.8 * sz,
+              color: '#38BDF8',
+              kind: 'laser',
+              pierce: 99,
+              hitIds: new Set(),
+              age: 0,
+              maxAge: 1.8,
+              beamHalfLen: miniHalfLen,
+              level: 1,
+              evolved: true,
+              overTier: 3,
+            });
+          }
+        }
         synthAudio.playShoot('laser');
       } else if (weaponId === 'ripple') {
-        const isEvolvedB = s.hiddenEvolutionUnlocked;
+        const isEvolvedB = overLv >= 2;
+        const isEvolvedB3 = overLv >= 3 && s.patternId === 'spread';
         s.bullets.push({
           id: s.nextId++,
           x: p.x + 26,
           y: p.y,
           vx: tpl.bulletSpeed,
           vy: 0,
-          damage: isEvolvedB ? Math.round(dmg * 1.28) : dmg,
-          radius: (isEvolvedB ? 17 : 13) * sz,
+          damage: isEvolvedB ? Math.round(dmg * 1.24) : dmg,
+          radius: (isEvolvedB3 ? 19 : isEvolvedB ? 17 : 13) * sz,
           color: tpl.color,
           kind: 'ripple',
           pierce: (isEvolvedB ? 8 : 5) + lv,
           hitIds: new Set(),
           age: 0,
           maxAge: isEvolvedB ? 2.3 : 2.1,
-          growRate: (isEvolvedB ? 54 : 36) * sz,
+          growRate: (isEvolvedB3 ? 62 : isEvolvedB ? 54 : 36) * sz,
           evolved: isEvolvedB,
+          overTier: overLv,
         });
+
+        // TYPE-B Final Evolution (Over 3): Options also fire mini Ripple Lasers
+        if (isEvolvedB3 && droneLv > 0) {
+          const miniRippleDmg = Math.max(5, Math.round(dmg * 0.34));
+          for (let i = 0; i < droneLv; i++) {
+            const {dx, dy} = getDronePos(i, droneLv);
+            s.bullets.push({
+              id: s.nextId++,
+              x: dx + 14,
+              y: dy,
+              vx: tpl.bulletSpeed * 1.04,
+              vy: 0,
+              damage: miniRippleDmg,
+              radius: 10.5 * sz,
+              color: '#6EE7B7',
+              kind: 'ripple',
+              pierce: 5,
+              hitIds: new Set(),
+              age: 0,
+              maxAge: 2.0,
+              growRate: 36 * sz,
+              evolved: true,
+              overTier: 3,
+            });
+          }
+        }
         synthAudio.playShoot('ripple');
       } else if (weaponId === 'missile') {
         const isBalanceC = s.patternId === 'balance';
-        const isEvolvedA =
-          s.hiddenEvolutionUnlocked && s.patternId === 'missile_guard';
+        const isEvolvedA = overLv >= 2 && s.patternId === 'missile_guard';
         if (isBalanceC) {
-          const isEvolvedC = s.hiddenEvolutionUnlocked;
+          const isEvolvedC = overLv >= 2;
           const salvos = [
             {dir: -1, xOff: 16, yOff: -10, vxMult: 0.78, vy: -240},
             {dir: 1, xOff: 16, yOff: 10, vxMult: 0.78, vy: 240},
@@ -2003,7 +2199,33 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               maxAge: 2.6,
               homing: true,
               evolved: isEvolvedC,
+              overTier: overLv,
             });
+          }
+          // TYPE-C Final Evolution (Over 3): Each Drone fires a mini homing missile
+          if (overLv >= 3 && droneLv > 0) {
+            const droneMissileDmg = Math.max(4, Math.round(dmg * 0.25));
+            for (let i = 0; i < droneLv; i++) {
+              const {dx, dy} = getDronePos(i, droneLv);
+              s.bullets.push({
+                id: s.nextId++,
+                x: dx + 10,
+                y: dy,
+                vx: tpl.bulletSpeed * 0.72,
+                vy: i % 2 === 0 ? -180 : 180,
+                damage: droneMissileDmg,
+                radius: 4.8 * sz,
+                color: '#FBBF24',
+                kind: 'missile',
+                pierce: 1,
+                hitIds: new Set(),
+                age: 0,
+                maxAge: 2.4,
+                homing: true,
+                evolved: true,
+                overTier: 3,
+              });
+            }
           }
         } else {
           const dirs = [-1, 1];
@@ -2014,7 +2236,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               y: p.y + dir * 12,
               vx: tpl.bulletSpeed * 0.72,
               vy: dir * 290,
-              damage: isEvolvedA ? Math.round(dmg * 1.18) : dmg,
+              damage: isEvolvedA ? Math.round(dmg * 1.15) : dmg,
               radius: (isEvolvedA ? 7.5 : 6.5) * sz,
               color: tpl.color,
               kind: 'missile',
@@ -2024,7 +2246,33 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               maxAge: isEvolvedA ? 2.8 : 2.2,
               homing: isEvolvedA,
               evolved: isEvolvedA,
+              overTier: overLv,
             });
+          }
+          // TYPE-A Final Evolution (Over 3): Each Drone fires a mini homing missile
+          if (s.patternId === 'missile_guard' && overLv >= 3 && droneLv > 0) {
+            const droneMissileDmg = Math.max(5, Math.round(dmg * 0.34));
+            for (let i = 0; i < droneLv; i++) {
+              const {dx, dy} = getDronePos(i, droneLv);
+              s.bullets.push({
+                id: s.nextId++,
+                x: dx + 10,
+                y: dy,
+                vx: tpl.bulletSpeed * 0.74,
+                vy: i % 2 === 0 ? -200 : 200,
+                damage: droneMissileDmg,
+                radius: 5.2 * sz,
+                color: '#FDE047',
+                kind: 'missile',
+                pierce: 1,
+                hitIds: new Set(),
+                age: 0,
+                maxAge: 2.5,
+                homing: true,
+                evolved: true,
+                overTier: 3,
+              });
+            }
           }
         }
         synthAudio.playShoot('missile');
@@ -2041,20 +2289,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             vx: tpl.bulletSpeed,
             vy: 0,
             damage: Math.round(dmg * 0.7),
-            radius: 4.2 * sz,
-            color: tpl.color,
+            radius: (overLv >= 3 ? 4.8 : 4.2) * sz,
+            color: overLv >= 3 ? '#FDE047' : tpl.color,
             kind: 'normal',
             pierce: 1,
             hitIds: new Set(),
             age: 0,
             maxAge: 1.5,
+            overTier: overLv,
           });
         }
       } else if (weaponId === 'drone') {
         for (let i = 0; i < lv; i++) {
-          const ang = s.elapsedTime * 2.6 + (i * Math.PI * 2) / lv;
-          const dx = p.x - 16 + Math.cos(ang) * 44;
-          const dy = p.y + Math.sin(ang) * 44;
+          const {dx, dy} = getDronePos(i, lv);
           s.bullets.push({
             id: s.nextId++,
             x: dx + 12,
@@ -2069,7 +2316,109 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             hitIds: new Set(),
             age: 0,
             maxAge: 2.0,
+            overTier: overLv,
           });
+
+          // Over 3 Final Evolution: Options (TYPE-A ~ TYPE-C) fire weakened versions of their ship's main weapons
+          if (overLv >= 3) {
+            if (s.patternId === 'missile_guard') {
+              const crossLv = s.weapons.cross_laser ?? 1;
+              const miniCrossDmg = Math.max(
+                3,
+                Math.round(
+                  WEAPONS.cross_laser.baseDamage *
+                    (1 + (crossLv - 1) * 0.25) *
+                    p.damageMult *
+                    overDmgMult *
+                    0.34,
+                ),
+              );
+              for (const sign of [-1, 1]) {
+                s.bullets.push({
+                  id: s.nextId++,
+                  x: dx + 14,
+                  y: dy,
+                  vx: WEAPONS.cross_laser.bulletSpeed + 20,
+                  vy: 0,
+                  damage: miniCrossDmg,
+                  radius: 6.0 * sz,
+                  color: '#C4B5FD',
+                  kind: 'cross_laser',
+                  pierce: 3,
+                  hitIds: new Set(),
+                  age: 0,
+                  maxAge: 1.9,
+                  originY: dy,
+                  phaseSign: sign,
+                  beamHalfLen: 70,
+                  level: 1,
+                  evolved: true,
+                  overTier: 3,
+                  crossAmp: 16,
+                });
+              }
+            } else if (s.patternId === 'spread') {
+              const threeLv = s.weapons.three_way ?? 1;
+              const miniThreeDmg = Math.max(
+                3,
+                Math.round(
+                  WEAPONS.three_way.baseDamage *
+                    (1 + (threeLv - 1) * 0.25) *
+                    p.damageMult *
+                    overDmgMult *
+                    0.34,
+                ),
+              );
+              for (const ang of [-0.2, 0, 0.2]) {
+                s.bullets.push({
+                  id: s.nextId++,
+                  x: dx + 12,
+                  y: dy,
+                  vx: Math.cos(ang) * WEAPONS.three_way.bulletSpeed,
+                  vy: Math.sin(ang) * WEAPONS.three_way.bulletSpeed,
+                  damage: miniThreeDmg,
+                  radius: 4.5 * sz,
+                  color: '#34D399',
+                  kind: 'normal',
+                  pierce: 1,
+                  hitIds: new Set(),
+                  age: 0,
+                  maxAge: 1.7,
+                  overTier: 3,
+                });
+              }
+            } else if (s.patternId === 'balance') {
+              const twinLv = s.weapons.twin ?? 1;
+              const miniTwinDmg = Math.max(
+                3,
+                Math.round(
+                  WEAPONS.twin.baseDamage *
+                    (1 + (twinLv - 1) * 0.25) *
+                    p.damageMult *
+                    overDmgMult *
+                    0.26,
+                ),
+              );
+              for (const yOff of [-6, 6]) {
+                s.bullets.push({
+                  id: s.nextId++,
+                  x: dx + 12,
+                  y: dy + yOff,
+                  vx: WEAPONS.twin.bulletSpeed,
+                  vy: 0,
+                  damage: miniTwinDmg,
+                  radius: 4.0 * sz,
+                  color: '#38BDF8',
+                  kind: 'normal',
+                  pierce: 1,
+                  hitIds: new Set(),
+                  age: 0,
+                  maxAge: 1.7,
+                  overTier: 3,
+                });
+              }
+            }
+          }
         }
       }
     };
@@ -2358,12 +2707,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             if (moveSpeed < 45) {
               s.laserStreamStrength = Math.min(1, s.laserStreamStrength + dt * 7.5);
             } else {
-              s.laserStreamStrength = Math.max(0.22, s.laserStreamStrength - dt * 5);
+              const floorStr =
+                s.patternId === 'balance' && s.hiddenEvolutionUnlocked
+                  ? 0
+                  : s.overLevel >= 3 && s.patternId === 'pierce'
+                    ? 0.45
+                    : 0.22;
+              s.laserStreamStrength = Math.max(floorStr, s.laserStreamStrength - dt * 5);
             }
           } else {
             s.laserStreamStrength = Math.max(0, s.laserStreamStrength - dt * 9);
           }
           if (isFiring) {
+            const overRateMult =
+              s.overLevel >= 3 ? 1.08 : s.overLevel === 2 ? 1.05 : s.overLevel === 1 ? 1.03 : 1;
             const entries = Object.entries(s.weapons) as [WeaponId, number][];
             for (const [wId, lv] of entries) {
               if (!lv || lv <= 0) continue;
@@ -2373,13 +2730,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 fireWeapon(wId, lv);
                 let interval =
                   WEAPONS[wId].fireInterval /
-                  (p.fireRateMult * (1 + (lv - 1) * 0.08));
+                  (p.fireRateMult * overRateMult * (1 + (lv - 1) * 0.08));
                 if (
                   wId === 'laser' &&
                   s.hiddenEvolutionUnlocked &&
                   s.patternId === 'balance'
                 ) {
-                  interval *= 0.42;
+                  interval *= 0.56;
                 }
                 s.weaponTimers[wId] = interval;
               } else {
@@ -2572,7 +2929,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
           b.x += b.vx * dt;
           if (b.kind === 'cross_laser') {
-            const amp = 28 + ((b.level ?? 1) - 1) * 3;
+            const amp = b.crossAmp ?? 28 + ((b.level ?? 1) - 1) * 3;
             b.y = (b.originY ?? b.y) + (b.phaseSign ?? 1) * Math.sin(b.age * 17) * amp;
           } else {
             b.y += b.vy * dt;
@@ -2740,7 +3097,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           s.laserStreamStrength = Math.min(1, s.laserStreamStrength + dt * 7.5);
         } else {
           const floorStr =
-            s.patternId === 'balance' && s.hiddenEvolutionUnlocked ? 0 : 0.22;
+            s.patternId === 'balance' && s.hiddenEvolutionUnlocked
+              ? 0
+              : s.overLevel >= 3 && s.patternId === 'pierce'
+                ? 0.45
+                : 0.22;
           s.laserStreamStrength = Math.max(floorStr, s.laserStreamStrength - dt * 6);
         }
       } else {
@@ -2755,12 +3116,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (dFieldActive) {
         s.dFieldStrength = Math.min(1, s.dFieldStrength + dt * 8);
         s.dFieldSparkTimer -= dt;
-        const fieldRadius = 46;
+        const fieldRadius = s.overLevel >= 3 ? 54 : 46;
+        const fieldDmg = s.overLevel >= 3 ? 34 : 24;
         const shouldSpark = s.dFieldSparkTimer <= 0;
         if (shouldSpark) s.dFieldSparkTimer = 0.14;
         for (const e of s.enemies) {
           if (Math.hypot(e.x - p.x, e.y - p.y) < fieldRadius + e.radius) {
-            e.hp -= 24 * dt;
+            e.hp -= fieldDmg * dt;
             if (shouldSpark) {
               e.flashTimer = 0.05;
               spawnParticles(e.x, e.y, '#FDA4AF', 2, 95);
@@ -2769,7 +3131,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
         if (s.boss && !s.boss.shieldIntact && s.boss.quizState === 'none') {
           if (Math.hypot(s.boss.x - p.x, s.boss.y - p.y) < fieldRadius + s.boss.radius) {
-            s.boss.hp -= 24 * dt;
+            s.boss.hp -= fieldDmg * dt;
             if (shouldSpark) {
               s.boss.flashTimer = 0.04;
               spawnParticles(p.x + 28, p.y, '#FDA4AF', 2, 105);
@@ -2781,6 +3143,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       if (isFiring) {
+        const overRateMult =
+          s.overLevel >= 3 ? 1.08 : s.overLevel === 2 ? 1.05 : s.overLevel === 1 ? 1.03 : 1;
         const entries = Object.entries(s.weapons) as [WeaponId, number][];
         for (const [wId, lv] of entries) {
           if (!lv || lv <= 0) continue;
@@ -2790,9 +3154,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const next = prev - dt;
           if (next <= 0) {
             fireWeapon(wId, lv);
-            const interval =
+            let interval =
               WEAPONS[wId].fireInterval /
-              (p.fireRateMult * (1 + (lv - 1) * 0.08));
+              (p.fireRateMult * overRateMult * (1 + (lv - 1) * 0.08));
+            if (
+              wId === 'laser' &&
+              s.hiddenEvolutionUnlocked &&
+              s.patternId === 'balance'
+            ) {
+              interval *= 0.56;
+            }
             s.weaponTimers[wId] = interval;
           } else {
             s.weaponTimers[wId] = next;
@@ -2949,7 +3320,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
         b.x += b.vx * dt;
         if (b.kind === 'cross_laser') {
-          const amp = 28 + ((b.level ?? 1) - 1) * 3;
+          const amp = b.crossAmp ?? 28 + ((b.level ?? 1) - 1) * 3;
           b.y = (b.originY ?? b.y) + (b.phaseSign ?? 1) * Math.sin(b.age * 17) * amp;
         } else {
           b.y += b.vy * dt;
@@ -3107,7 +3478,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         const halfLen = b.beamHalfLen ?? 0;
         const maxCrossBack = Math.min(0.25, b.age);
-        const crossAmp = 28 + ((b.level ?? 1) - 1) * 3;
+        const crossAmp = b.crossAmp ?? 28 + ((b.level ?? 1) - 1) * 3;
         const getClosestBulletPos = (tx: number) => {
           if (b.kind === 'cross_laser') {
             const tBack = Math.max(0, Math.min(maxCrossBack, (b.x - tx) / Math.max(1, b.vx)));
@@ -3193,7 +3564,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (b.kind === 'cross_laser') {
             const maxBack = Math.min(0.25, b.age);
             const tBack = Math.max(0, Math.min(maxBack, (b.x - item.x) / Math.max(1, b.vx)));
-            const amp = 28 + ((b.level ?? 1) - 1) * 3;
+            const amp = b.crossAmp ?? 28 + ((b.level ?? 1) - 1) * 3;
             cx = b.x - b.vx * tBack;
             cy = (b.originY ?? b.y) + (b.phaseSign ?? 1) * Math.sin((b.age - tBack) * 17) * amp;
           } else if (b.beamHalfLen) {
@@ -3385,7 +3756,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (b.kind === 'cross_laser') {
             const maxBack = Math.min(0.25, b.age);
             const tBack = Math.max(0, Math.min(maxBack, (b.x - e.x) / Math.max(1, b.vx)));
-            const amp = 28 + ((b.level ?? 1) - 1) * 3;
+            const amp = b.crossAmp ?? 28 + ((b.level ?? 1) - 1) * 3;
             cx = b.x - b.vx * tBack;
             cy = (b.originY ?? b.y) + (b.phaseSign ?? 1) * Math.sin((b.age - tBack) * 17) * amp;
           } else if (b.beamHalfLen) {
@@ -3916,7 +4287,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 if (b.kind === 'cross_laser') {
                   const maxBack = Math.min(0.25, b.age);
                   const tBack = Math.max(0, Math.min(maxBack, (b.x - boss.x) / Math.max(1, b.vx)));
-                  const amp = 28 + ((b.level ?? 1) - 1) * 3;
+                  const amp = b.crossAmp ?? 28 + ((b.level ?? 1) - 1) * 3;
                   cx = b.x - b.vx * tBack;
                   cy = (b.originY ?? b.y) + (b.phaseSign ?? 1) * Math.sin((b.age - tBack) * 17) * amp;
                 } else if (b.beamHalfLen) {
@@ -4626,17 +4997,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
       ctx.globalCompositeOperation = 'lighter';
 
-      // Continuous Laser Stream Effect (TYPE-D Lv4+ OR TYPE-C Hidden Evolution)
+      // Continuous Laser Stream Effect (TYPE-D Lv4+ OR TYPE-C Over II+)
       const isStreamC =
-        s.hiddenEvolutionUnlocked &&
+        s.overLevel >= 2 &&
         s.patternId === 'balance' &&
         (s.weapons.laser ?? 0) >= 1;
       const isStreamD = (s.weapons.laser ?? 0) >= 4;
-      const isEvolvedD =
-        s.hiddenEvolutionUnlocked && s.patternId === 'pierce' && isStreamD;
+      const isEvolvedD = s.overLevel >= 2 && s.patternId === 'pierce' && isStreamD;
+      const isEvolvedD3 = s.overLevel >= 3 && s.patternId === 'pierce' && isStreamD;
+      const isStreamC3 = s.overLevel >= 3 && isStreamC;
       if (s.laserStreamStrength > 0.02 && (isStreamD || isStreamC)) {
         const str = s.laserStreamStrength;
-        const startX = p.x + 24;
+        const startX = isEvolvedD3 ? p.x + 30 : p.x + 24;
         const maxEndX = isQuizRenderVisible
           ? Math.max(startX + 12, GATE_ENTRY_X + 2)
           : s.boss && (s.boss.shieldTimer > 0 || s.boss.shieldIntact || s.boss.quizState !== 'none')
@@ -4645,104 +5017,183 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const endX =
           isStreamC && !isStreamD ? Math.min(maxEndX, startX + 760) : maxEndX;
         const streamLen = Math.max(0, endX - startX);
-        const pulseWave = 1 + Math.sin(s.elapsedTime * 52) * (isEvolvedD ? 0.16 : 0.08);
-        const baseThickness = isEvolvedD ? 30 : isStreamD ? 15 : 14;
+        const pulseWave = 1 + Math.sin(s.elapsedTime * 52) * (isEvolvedD3 ? 0.18 : isEvolvedD ? 0.14 : 0.08);
+        const baseThickness = isEvolvedD3 ? 35 : isEvolvedD ? 29 : isStreamD ? 15 : isStreamC3 ? 17 : 14;
         const beamH = baseThickness * p.bulletSizeMult * (0.68 + 0.32 * str) * pulseWave;
 
         ctx.save();
 
-        // Outer soft halo & plasma corridor (restrained at normal Lv10, bold on TYPE-D Hidden Evolution)
-        if (isEvolvedD) {
-          ctx.globalAlpha = str * 0.24;
-          ctx.fillStyle = '#F43F5E';
-          ctx.fillRect(startX, p.y - beamH * 1.35, streamLen, beamH * 2.7);
+        // Outer soft halo & plasma corridor
+        if (isEvolvedD || isStreamC3) {
+          ctx.globalAlpha = str * (isEvolvedD3 ? 0.3 : 0.22);
+          ctx.fillStyle = isStreamC && !isStreamD ? '#22D3EE' : '#F43F5E';
+          ctx.fillRect(startX, p.y - beamH * 1.4, streamLen, beamH * 2.8);
         }
 
-        ctx.globalAlpha = str * (isEvolvedD ? 0.48 : 0.28);
+        ctx.globalAlpha = str * (isEvolvedD ? 0.52 : 0.28);
         ctx.fillStyle = isStreamC && !isStreamD ? '#38BDF8' : '#F43F5E';
         ctx.fillRect(
           startX,
-          p.y - beamH * (isEvolvedD ? 0.9 : 0.65),
+          p.y - beamH * (isEvolvedD ? 0.92 : 0.65),
           streamLen,
-          beamH * (isEvolvedD ? 1.8 : 1.3),
+          beamH * (isEvolvedD ? 1.84 : 1.3),
         );
 
         // Mid sustained beam
-        ctx.globalAlpha = str * (isEvolvedD ? 0.72 : 0.48);
+        ctx.globalAlpha = str * (isEvolvedD ? 0.76 : 0.48);
         ctx.fillStyle = isStreamC && !isStreamD ? '#A5F3FC' : '#FDA4AF';
         ctx.fillRect(
           startX,
-          p.y - beamH * (isEvolvedD ? 0.48 : 0.34),
+          p.y - beamH * (isEvolvedD ? 0.5 : 0.34),
           streamLen,
-          beamH * (isEvolvedD ? 0.96 : 0.68),
+          beamH * (isEvolvedD ? 1.0 : 0.68),
         );
 
         // Inner white core
-        ctx.globalAlpha = str * (isEvolvedD ? 0.9 : 0.68);
+        ctx.globalAlpha = str * (isEvolvedD ? 0.94 : 0.68);
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(
           startX,
-          p.y - beamH * (isEvolvedD ? 0.22 : 0.14),
+          p.y - beamH * (isEvolvedD ? 0.24 : 0.14),
           streamLen,
-          beamH * (isEvolvedD ? 0.44 : 0.28),
+          beamH * (isEvolvedD ? 0.48 : 0.28),
         );
 
-        // Racing plasma surge nodes (hidden evolution or TYPE-C stream)
+        // Racing plasma surge nodes
         if (isEvolvedD || isStreamC) {
-          const spacing = 130;
+          const spacing = isEvolvedD3 ? 115 : 130;
           const offset = (s.elapsedTime * 1580) % spacing;
-          ctx.globalAlpha = str * (isEvolvedD ? 0.88 : 0.6);
+          ctx.globalAlpha = str * (isEvolvedD ? 0.88 : 0.65);
           for (let sx = startX + offset; sx < endX - 10; sx += spacing) {
             ctx.fillStyle = '#FFFFFF';
             ctx.beginPath();
-            ctx.ellipse(sx, p.y, isEvolvedD ? 18 : 13, beamH * 0.42, 0, 0, Math.PI * 2);
+            ctx.ellipse(sx, p.y, isEvolvedD ? 19 : 14, beamH * 0.44, 0, 0, Math.PI * 2);
             ctx.fill();
+            if (isEvolvedD3 || isStreamC3) {
+              ctx.strokeStyle = isStreamC3 ? '#67E8F9' : '#FDA4AF';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.ellipse(sx, p.y, 7, beamH * 1.15, 0, 0, Math.PI * 2);
+              ctx.stroke();
+            }
           }
         }
 
-        // TYPE-D Hidden Evolution: crackling electrical discharge along Mega Laser
+        // TYPE-D Over II/III: crackling electrical discharge along Mega Laser
         if (isEvolvedD && streamLen > 30) {
           ctx.globalAlpha = str * 0.92;
           ctx.strokeStyle = '#67E8F9';
-          ctx.lineWidth = 2.2;
-          const arcStep = 44;
-          const phase = s.elapsedTime * 36;
+          ctx.lineWidth = isEvolvedD3 ? 2.6 : 2.2;
+          const arcStep = 42;
+          const phase = s.elapsedTime * 38;
           ctx.beginPath();
           ctx.moveTo(startX, p.y);
           for (let ax = startX + arcStep; ax < endX; ax += arcStep) {
-            const j = Math.sin(ax * 0.09 + phase) * beamH * 1.15;
+            const j = Math.sin(ax * 0.09 + phase) * beamH * (isEvolvedD3 ? 1.28 : 1.15);
             ctx.lineTo(ax, p.y + j);
           }
           ctx.stroke();
 
-          ctx.strokeStyle = '#FFFFFF';
-          ctx.lineWidth = 1.3;
+          ctx.strokeStyle = isEvolvedD3 ? '#FDE047' : '#FFFFFF';
+          ctx.lineWidth = isEvolvedD3 ? 1.6 : 1.3;
           ctx.beginPath();
           ctx.moveTo(startX, p.y);
-          for (let ax = startX + 36; ax < endX; ax += 52) {
-            const j = Math.cos(ax * 0.11 - phase * 1.3) * beamH * 0.85;
+          for (let ax = startX + 34; ax < endX; ax += 48) {
+            const j = Math.cos(ax * 0.11 - phase * 1.3) * beamH * 0.9;
             ctx.lineTo(ax, p.y + j);
           }
           ctx.stroke();
         }
 
-        // Muzzle energy corona at ship nose
-        const flareR = (isEvolvedD ? 21 : isStreamD ? 11 : 12) * pulseWave * str;
-        ctx.globalAlpha = str * (isEvolvedD ? 0.95 : 0.65);
-        ctx.fillStyle = isStreamC && !isStreamD ? '#67E8F9' : '#FDA4AF';
-        ctx.beginPath();
-        ctx.ellipse(startX + 4, p.y, flareR * 1.35, flareR * 0.82, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath();
-        ctx.arc(startX + 2, p.y, flareR * 0.5, 0, Math.PI * 2);
-        ctx.fill();
+        // Muzzle Emitter: TYPE-D Over 3 gets a circular "Kamehameha-style" energy sphere emitter!
+        if (isEvolvedD3) {
+          const orbX = startX;
+          const orbY = p.y;
+          const orbR = (26 + Math.sin(s.elapsedTime * 34) * 3.5) * (0.72 + 0.28 * str);
+
+          // Forward shockwave flare cone launching from the sphere
+          ctx.globalAlpha = str * 0.55;
+          ctx.fillStyle = '#FDA4AF';
+          ctx.beginPath();
+          ctx.moveTo(orbX, orbY - orbR * 0.95);
+          ctx.lineTo(orbX + 58, orbY - beamH * 0.6);
+          ctx.lineTo(orbX + 58, orbY + beamH * 0.6);
+          ctx.lineTo(orbX, orbY + orbR * 0.95);
+          ctx.closePath();
+          ctx.fill();
+
+          // Outer crimson-rose energy bloom sphere
+          ctx.globalAlpha = str * 0.36;
+          ctx.fillStyle = '#F43F5E';
+          ctx.beginPath();
+          ctx.arc(orbX, orbY, orbR * 1.48, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Mid cyan-rose plasma sphere
+          ctx.globalAlpha = str * 0.85;
+          ctx.fillStyle = '#FB7185';
+          ctx.beginPath();
+          ctx.arc(orbX, orbY, orbR * 0.96, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Inner cyan-white incandescent sphere
+          ctx.globalAlpha = str * 0.95;
+          ctx.fillStyle = '#E0F2FE';
+          ctx.beginPath();
+          ctx.arc(orbX, orbY, orbR * 0.64, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.globalAlpha = str;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(orbX, orbY, orbR * 0.42, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Two counter-rotating tilted gyro energy rings around the sphere
+          ctx.globalAlpha = str * 0.9;
+          for (const tiltSign of [-1, 1]) {
+            ctx.save();
+            ctx.translate(orbX, orbY);
+            ctx.rotate(tiltSign * 0.58 + tiltSign * s.elapsedTime * 4.5);
+            ctx.strokeStyle = tiltSign > 0 ? '#67E8F9' : '#FDE047';
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, orbR * 1.32, orbR * 0.46, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Converging energy charge arcs & radial flares around the sphere
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 1.6;
+          for (let ray = 0; ray < 6; ray++) {
+            const ra = s.elapsedTime * 6.5 + (ray * Math.PI) / 3;
+            const inner = orbR * 0.85;
+            const outer = orbR * (1.55 + ((ray + Math.floor(s.elapsedTime * 18)) % 2) * 0.28);
+            ctx.beginPath();
+            ctx.moveTo(orbX + Math.cos(ra) * outer, orbY + Math.sin(ra) * outer);
+            ctx.lineTo(orbX + Math.cos(ra) * inner, orbY + Math.sin(ra) * inner);
+            ctx.stroke();
+          }
+        } else {
+          const flareR = (isEvolvedD ? 21 : isStreamD ? 11 : isStreamC3 ? 16 : 12) * pulseWave * str;
+          ctx.globalAlpha = str * (isEvolvedD || isStreamC3 ? 0.95 : 0.65);
+          ctx.fillStyle = isStreamC && !isStreamD ? '#67E8F9' : '#FDA4AF';
+          ctx.beginPath();
+          ctx.ellipse(startX + 4, p.y, flareR * 1.35, flareR * 0.82, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(startX + 2, p.y, flareR * 0.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.restore();
       }
 
       for (const b of s.bullets) {
         ctx.fillStyle = b.color;
         ctx.strokeStyle = b.color;
+        const bOver = b.overTier ?? 0;
 
         if (b.kind === 'laser') {
           const halfLen = b.beamHalfLen ?? 90;
@@ -4755,7 +5206,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.roundRect(b.x - halfLen, b.y - outerH * 0.5, fullLen, outerH, outerH * 0.5);
           ctx.fill();
 
-          ctx.fillStyle = '#FDA4AF';
+          ctx.fillStyle = b.color === '#38BDF8' ? '#A5F3FC' : '#FDA4AF';
           ctx.beginPath();
           ctx.roundRect(b.x - halfLen + 4, b.y - outerH * 0.32, Math.max(8, fullLen - 8), outerH * 0.64, outerH * 0.32);
           ctx.fill();
@@ -4789,16 +5240,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         } else if (b.kind === 'cross_laser') {
           const originY = b.originY ?? b.y;
           const sign = b.phaseSign ?? 1;
-          const amp = 28 + ((b.level ?? 1) - 1) * 3;
+          const amp = b.crossAmp ?? 28 + ((b.level ?? 1) - 1) * 3;
           const maxBack = Math.min(0.25, b.age);
           const segments = Math.max(2, Math.round((maxBack / 0.25) * 15));
           const dtStep = maxBack / segments;
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
           if (b.evolved) {
-            ctx.globalAlpha = 0.3;
-            ctx.strokeStyle = '#C4B5FD';
-            ctx.lineWidth = Math.max(12, b.radius * 1.35);
+            ctx.globalAlpha = bOver >= 3 ? 0.42 : 0.3;
+            ctx.strokeStyle = bOver >= 3 ? '#FDE047' : '#C4B5FD';
+            ctx.lineWidth = Math.max(12, b.radius * (bOver >= 3 ? 1.55 : 1.35));
             ctx.beginPath();
             for (let sIdx = 0; sIdx <= segments; sIdx++) {
               const tBack = sIdx * dtStep;
@@ -4857,46 +5308,69 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.save();
           ctx.translate(b.x, b.y);
           ctx.rotate(ang);
+          if (bOver >= 3) {
+            ctx.globalAlpha = 0.4;
+            ctx.fillStyle = '#F43F5E';
+            ctx.beginPath();
+            ctx.ellipse(-2, 0, 18, b.radius * 1.15, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = '#FDA4AF';
+          }
           ctx.beginPath();
-          ctx.moveTo(13, 0);
-          ctx.lineTo(-8, -b.radius * 0.72);
+          ctx.moveTo(bOver >= 3 ? 16 : 13, 0);
+          ctx.lineTo(-9, -b.radius * (bOver >= 3 ? 0.88 : 0.72));
           ctx.lineTo(-4, 0);
-          ctx.lineTo(-8, b.radius * 0.72);
+          ctx.lineTo(-9, b.radius * (bOver >= 3 ? 0.88 : 0.72));
           ctx.closePath();
           ctx.fill();
           ctx.fillStyle = '#FFFFFF';
-          ctx.fillRect(-3, -1.4, 11, 2.8);
+          ctx.fillRect(-5, -1.6, bOver >= 3 ? 15 : 11, 3.2);
           ctx.restore();
         } else if (b.kind === 'ripple') {
           if (b.evolved) {
             const rx = b.radius * 0.58;
             const ry = b.radius * 1.04;
+            const isMaxRipple = bOver >= 3;
 
-            // Boss "("-shield inspired thick plasma ring: outer glow + thick neon band + bright white core + travelling nodes
-            ctx.globalAlpha = 0.28;
+            // Thick plasma ring: outer glow + thick neon band + bright white core + orbiting nodes
+            ctx.globalAlpha = isMaxRipple ? 0.36 : 0.28;
             ctx.strokeStyle = '#10B981';
-            ctx.lineWidth = 17;
+            ctx.lineWidth = isMaxRipple ? 21 : 17;
             ctx.beginPath();
             ctx.ellipse(b.x, b.y, rx, ry, 0, 0, Math.PI * 2);
             ctx.stroke();
 
             ctx.globalAlpha = 0.96;
-            ctx.strokeStyle = '#34D399';
-            ctx.lineWidth = 8.5;
+            ctx.strokeStyle = isMaxRipple ? '#6EE7B7' : '#34D399';
+            ctx.lineWidth = isMaxRipple ? 9.5 : 8.5;
             ctx.stroke();
+
+            if (isMaxRipple) {
+              // Inner harmonic cyan-white wave ring for TYPE-B Final Form
+              ctx.globalAlpha = 0.85;
+              ctx.strokeStyle = '#67E8F9';
+              ctx.lineWidth = 3.4;
+              ctx.beginPath();
+              ctx.ellipse(b.x, b.y, rx * 0.68, ry * 0.74, 0, 0, Math.PI * 2);
+              ctx.stroke();
+            }
 
             ctx.globalAlpha = 0.96;
             ctx.strokeStyle = '#F0F9FF';
-            ctx.lineWidth = 2.6;
+            ctx.lineWidth = 2.8;
+            ctx.beginPath();
+            ctx.ellipse(b.x, b.y, rx, ry, 0, 0, Math.PI * 2);
             ctx.stroke();
 
             ctx.fillStyle = '#FFFFFF';
-            for (let n = 0; n < 4; n++) {
-              const ang = s.elapsedTime * 6.5 + (n * Math.PI) / 2;
+            const nodeCount = isMaxRipple ? 6 : 4;
+            for (let n = 0; n < nodeCount; n++) {
+              const ang = s.elapsedTime * 6.5 + (n * Math.PI * 2) / nodeCount;
               const nx = b.x + Math.cos(ang) * rx;
               const ny = b.y + Math.sin(ang) * ry;
               ctx.beginPath();
-              ctx.arc(nx, ny, 3.6, 0, Math.PI * 2);
+              ctx.arc(nx, ny, isMaxRipple ? 4.2 : 3.6, 0, Math.PI * 2);
               ctx.fill();
             }
             ctx.globalAlpha = 1;
@@ -4919,6 +5393,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.translate(b.x, b.y);
           ctx.rotate(ang);
           if (b.evolved) {
+            if (bOver >= 3) {
+              ctx.globalAlpha = 0.42;
+              ctx.fillStyle = '#F59E0B';
+              ctx.beginPath();
+              ctx.ellipse(-6, 0, 18, 8, 0, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.globalAlpha = 1;
+            }
             ctx.fillStyle = '#FDE047';
             ctx.beginPath();
             ctx.moveTo(15, 0);
@@ -4928,7 +5410,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ctx.closePath();
             ctx.fill();
             ctx.fillStyle = '#67E8F9';
-            ctx.fillRect(-13, -2, 8, 4);
+            ctx.fillRect(-15, -2.2, 10, 4.4);
           } else {
             ctx.beginPath();
             ctx.moveTo(12, 0);
@@ -4942,44 +5424,74 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
           ctx.restore();
         } else {
-          ctx.globalAlpha = 0.28;
-          ctx.beginPath();
-          ctx.ellipse(
-            b.x,
-            b.y,
-            b.radius * 2.35,
-            b.radius * 1.15,
-            0,
-            0,
-            Math.PI * 2,
-          );
-          ctx.fill();
+          if (bOver >= 3) {
+            // Over III radiant plasma lance projectiles
+            const ang = Math.atan2(b.vy, b.vx);
+            ctx.save();
+            ctx.translate(b.x, b.y);
+            ctx.rotate(ang);
 
-          ctx.globalAlpha = 1;
-          ctx.beginPath();
-          ctx.ellipse(
-            b.x,
-            b.y,
-            b.radius * 1.9,
-            b.radius * 0.72,
-            0,
-            0,
-            Math.PI * 2,
-          );
-          ctx.fill();
+            ctx.globalAlpha = 0.34;
+            ctx.fillStyle = b.color;
+            ctx.beginPath();
+            ctx.ellipse(-3, 0, b.radius * 3.4, b.radius * 1.45, 0, 0, Math.PI * 2);
+            ctx.fill();
 
-          ctx.fillStyle = '#FFFFFF';
-          ctx.beginPath();
-          ctx.ellipse(
-            b.x + b.radius * 0.35,
-            b.y,
-            b.radius * 0.9,
-            b.radius * 0.32,
-            0,
-            0,
-            Math.PI * 2,
-          );
-          ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = b.color;
+            ctx.beginPath();
+            ctx.moveTo(b.radius * 2.5, 0);
+            ctx.lineTo(-b.radius * 1.5, -b.radius * 0.92);
+            ctx.lineTo(-b.radius * 2.6, 0);
+            ctx.lineTo(-b.radius * 1.5, b.radius * 0.92);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = '#FFFFFF';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, b.radius * 1.45, b.radius * 0.38, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          } else {
+            ctx.globalAlpha = bOver >= 1 ? 0.34 : 0.28;
+            ctx.beginPath();
+            ctx.ellipse(
+              b.x,
+              b.y,
+              b.radius * (bOver >= 2 ? 2.65 : 2.35),
+              b.radius * (bOver >= 2 ? 1.25 : 1.15),
+              0,
+              0,
+              Math.PI * 2,
+            );
+            ctx.fill();
+
+            ctx.globalAlpha = 1;
+            ctx.beginPath();
+            ctx.ellipse(
+              b.x,
+              b.y,
+              b.radius * 1.9,
+              b.radius * 0.72,
+              0,
+              0,
+              Math.PI * 2,
+            );
+            ctx.fill();
+
+            ctx.fillStyle = '#FFFFFF';
+            ctx.beginPath();
+            ctx.ellipse(
+              b.x + b.radius * 0.35,
+              b.y,
+              b.radius * 0.9,
+              b.radius * 0.32,
+              0,
+              0,
+              Math.PI * 2,
+            );
+            ctx.fill();
+          }
         }
       }
       ctx.restore();
@@ -5609,13 +6121,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.restore();
       }
 
+      const patAccent = UPGRADE_PATTERNS[s.patternId].accent;
+      const overLv = s.overLevel;
+
       // Rotating Orbit Interceptor Missiles
       const orbitLv = s.weapons.orbit ?? 0;
       if (orbitLv > 0) {
         const podCount = orbitLv * 2;
         ctx.save();
-        ctx.strokeStyle = 'rgba(251, 146, 60, 0.25)';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle =
+          overLv >= 3 ? 'rgba(253, 224, 71, 0.45)' : 'rgba(251, 146, 60, 0.25)';
+        ctx.lineWidth = overLv >= 3 ? 2 : 1.2;
         ctx.beginPath();
         ctx.arc(p.x, p.y, 58, 0, Math.PI * 2);
         ctx.stroke();
@@ -5628,13 +6144,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.save();
           ctx.translate(ox, oy);
           ctx.rotate(ang + Math.PI / 2);
-          ctx.fillStyle = '#FB923C';
+          if (overLv >= 3) {
+            ctx.fillStyle = 'rgba(253, 224, 71, 0.28)';
+            ctx.beginPath();
+            ctx.arc(0, 0, 12, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.fillStyle = overLv >= 3 ? '#FDE047' : '#FB923C';
           ctx.strokeStyle = '#FFFFFF';
-          ctx.lineWidth = 1.4;
+          ctx.lineWidth = overLv >= 3 ? 1.8 : 1.4;
           ctx.beginPath();
-          ctx.moveTo(9, 0);
-          ctx.lineTo(-6, -5);
-          ctx.lineTo(-6, 5);
+          ctx.moveTo(overLv >= 3 ? 11 : 9, 0);
+          ctx.lineTo(-6, overLv >= 3 ? -6 : -5);
+          ctx.lineTo(-6, overLv >= 3 ? 6 : 5);
           ctx.closePath();
           ctx.fill();
           ctx.stroke();
@@ -5642,7 +6164,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      // Drone Units
+      // Drone Units (evolve visually in Over II & Over III)
       const droneLv = s.weapons.drone ?? 0;
       for (let i = 0; i < droneLv; i++) {
         const ang = s.elapsedTime * 2.6 + (i * Math.PI * 2) / droneLv;
@@ -5650,20 +6172,71 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const dy = p.y + Math.sin(ang) * 44;
         ctx.save();
         ctx.translate(dx, dy);
-        ctx.fillStyle = '#0891B2';
-        ctx.strokeStyle = '#67E8F9';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(10, 0);
-        ctx.lineTo(-7, -7);
-        ctx.lineTo(-7, 7);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
+
+        if (overLv >= 2) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = overLv >= 3 ? 0.42 : 0.24;
+          ctx.fillStyle = patAccent;
+          ctx.beginPath();
+          ctx.arc(0, 0, overLv >= 3 ? 18 : 13, 0, Math.PI * 2);
+          ctx.fill();
+          if (overLv >= 3) {
+            ctx.globalAlpha = 0.85;
+            ctx.strokeStyle = patAccent;
+            ctx.lineWidth = 1.6;
+            drawRegularPolygon(ctx, 0, 0, 15, 6, s.elapsedTime * 4 + i);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+
+        if (overLv >= 3) {
+          // Thruster flare behind Over-3 Option
+          ctx.fillStyle = patAccent;
+          ctx.beginPath();
+          ctx.moveTo(-9, -4);
+          ctx.lineTo(-20 - Math.sin(s.elapsedTime * 44 + i) * 4, 0);
+          ctx.lineTo(-9, 4);
+          ctx.closePath();
+          ctx.fill();
+
+          // Winged Over-3 Option chassis
+          ctx.fillStyle = '#0F172A';
+          ctx.strokeStyle = patAccent;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(14, 0);
+          ctx.lineTo(-4, -12);
+          ctx.lineTo(-10, -10);
+          ctx.lineTo(-7, -3);
+          ctx.lineTo(-7, 3);
+          ctx.lineTo(-10, 10);
+          ctx.lineTo(-4, 12);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(2, 0, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = '#0891B2';
+          ctx.strokeStyle = '#67E8F9';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(10, 0);
+          ctx.lineTo(-7, -7);
+          ctx.lineTo(-7, 7);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
         ctx.restore();
       }
 
-      // Player Ship: ARROW-01
+      // Player Ship: ARROW-01 (with progressive Over I -> II -> III visual transformations)
       const blinkHide =
         s.playerHullDestroyed ||
         (s.playerDyingTimer === 0 &&
@@ -5677,40 +6250,116 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.rotate(p.tilt);
 
         if (p.shield > 0 && s.playerDyingTimer === 0) {
-          ctx.strokeStyle = 'rgba(96, 165, 250, 0.55)';
-          ctx.lineWidth = 2;
+          ctx.strokeStyle =
+            overLv >= 3 ? `${patAccent}AA` : 'rgba(96, 165, 250, 0.55)';
+          ctx.lineWidth = overLv >= 3 ? 2.4 : 2;
           ctx.beginPath();
-          ctx.arc(0, 0, 31, 0, Math.PI * 2);
+          ctx.arc(0, 0, overLv >= 3 ? 35 : 31, 0, Math.PI * 2);
           ctx.stroke();
         }
 
-        // TYPE-D Hidden Evolution: small circular crackling energy field while firing
-        if (s.dFieldStrength > 0.04 && s.playerDyingTimer === 0) {
-          const ds = s.dFieldStrength;
-          const r = 44 + Math.sin(s.elapsedTime * 28) * 2.5;
+        // Over I -> III Ship Aura & Energy Wings
+        if (overLv >= 1 && s.playerDyingTimer === 0) {
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
-          ctx.globalAlpha = ds * 0.24;
+          const pulse = 1 + Math.sin(s.elapsedTime * 14) * 0.08;
+
+          if (overLv >= 3) {
+            // Rotating 6-point Over-MAX energy halo behind fuselage
+            ctx.globalAlpha = 0.24;
+            ctx.fillStyle = patAccent;
+            ctx.beginPath();
+            ctx.arc(-2, 0, 38 * pulse, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.globalAlpha = 0.72;
+            ctx.strokeStyle = patAccent;
+            ctx.lineWidth = 2;
+            drawRegularPolygon(ctx, -2, 0, 33 * pulse, 6, s.elapsedTime * 3.2);
+            ctx.stroke();
+
+            // Swept Phantom Energy Wings (clearly visible final form!)
+            ctx.globalAlpha = 0.52;
+            ctx.fillStyle = patAccent;
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 1.6;
+            for (const side of [-1, 1]) {
+              ctx.beginPath();
+              ctx.moveTo(10, side * 10);
+              ctx.lineTo(-14, side * 33 * pulse);
+              ctx.lineTo(-28, side * 26 * pulse);
+              ctx.lineTo(-15, side * 12);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+            }
+          } else if (overLv >= 2) {
+            // Over II energy wing-blades + core ring
+            ctx.globalAlpha = 0.42;
+            ctx.strokeStyle = patAccent;
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.arc(0, 0, 25 * pulse, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.fillStyle = patAccent;
+            for (const side of [-1, 1]) {
+              ctx.beginPath();
+              ctx.moveTo(4, side * 11);
+              ctx.lineTo(-15, side * 24);
+              ctx.lineTo(-21, side * 18);
+              ctx.closePath();
+              ctx.fill();
+            }
+          } else {
+            // Over I subtle accent wingtip flares
+            ctx.globalAlpha = 0.45;
+            ctx.fillStyle = patAccent;
+            for (const side of [-1, 1]) {
+              ctx.beginPath();
+              ctx.arc(-16, side * 15, 4.2 * pulse, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        }
+
+        // TYPE-D Over II/III: circular crackling energy defense field while firing
+        if (s.dFieldStrength > 0.04 && s.playerDyingTimer === 0) {
+          const ds = s.dFieldStrength;
+          const baseR = overLv >= 3 ? 52 : 44;
+          const r = baseR + Math.sin(s.elapsedTime * 28) * 2.5;
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = ds * (overLv >= 3 ? 0.3 : 0.24);
           ctx.fillStyle = '#F43F5E';
           ctx.beginPath();
           ctx.arc(0, 0, r, 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.globalAlpha = ds * 0.72;
+          ctx.globalAlpha = ds * 0.78;
           ctx.strokeStyle = '#67E8F9';
-          ctx.lineWidth = 1.8;
+          ctx.lineWidth = overLv >= 3 ? 2.2 : 1.8;
           ctx.beginPath();
           const steps = 16;
           for (let k = 0; k <= steps; k++) {
             const ang = (k * Math.PI * 2) / steps + s.elapsedTime * 7;
             const jitter =
-              Math.sin(s.elapsedTime * 48 + k * 2.7) * 3.5;
+              Math.sin(s.elapsedTime * 48 + k * 2.7) * (overLv >= 3 ? 4.4 : 3.5);
             const rx = Math.cos(ang) * (r + jitter);
             const ry = Math.sin(ang) * (r + jitter);
             if (k === 0) ctx.moveTo(rx, ry);
             else ctx.lineTo(rx, ry);
           }
           ctx.stroke();
+
+          if (overLv >= 3) {
+            ctx.globalAlpha = ds * 0.55;
+            ctx.strokeStyle = '#FDE047';
+            ctx.lineWidth = 1.4;
+            drawRegularPolygon(ctx, 0, 0, r * 0.88, 8, -s.elapsedTime * 4.2);
+            ctx.stroke();
+          }
           ctx.restore();
         }
 
@@ -5718,27 +6367,38 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           s.endingPhase === 'boost_right' ||
           s.quizPhase === 'boost_out' ||
           s.quizPhase === 'boost_in';
+        const flameBase = overLv >= 3 ? 34 : overLv >= 2 ? 25 : overLv >= 1 ? 21 : 18;
         const flameLen = isBoostingOut
           ? 76 + Math.sin(s.elapsedTime * 68) * 18
-          : 18 + Math.sin(s.elapsedTime * 48) * 6;
+          : flameBase + Math.sin(s.elapsedTime * 48) * 6;
 
-        ctx.fillStyle = 'rgba(34, 211, 238, 0.28)';
+        ctx.fillStyle =
+          overLv >= 3
+            ? `${patAccent}55`
+            : overLv >= 1
+              ? `${patAccent}44`
+              : 'rgba(34, 211, 238, 0.28)';
         ctx.beginPath();
-        ctx.moveTo(-18, isBoostingOut ? -13 : -8);
+        ctx.moveTo(-18, isBoostingOut || overLv >= 3 ? -13 : -8);
         ctx.lineTo(-18 - flameLen * 1.25, 0);
-        ctx.lineTo(-18, isBoostingOut ? 13 : 8);
+        ctx.lineTo(-18, isBoostingOut || overLv >= 3 ? 13 : 8);
         ctx.closePath();
         ctx.fill();
 
-        ctx.fillStyle = isBoostingOut ? '#67E8F9' : '#22D3EE';
+        ctx.fillStyle =
+          isBoostingOut
+            ? '#67E8F9'
+            : overLv >= 2
+              ? patAccent
+              : '#22D3EE';
         ctx.beginPath();
-        ctx.moveTo(-18, isBoostingOut ? -9 : -5);
+        ctx.moveTo(-18, isBoostingOut || overLv >= 3 ? -9 : -5);
         ctx.lineTo(-18 - flameLen, 0);
-        ctx.lineTo(-18, isBoostingOut ? 9 : 5);
+        ctx.lineTo(-18, isBoostingOut || overLv >= 3 ? 9 : 5);
         ctx.closePath();
         ctx.fill();
 
-        if (isBoostingOut) {
+        if (isBoostingOut || overLv >= 3) {
           ctx.fillStyle = '#FFFFFF';
           ctx.beginPath();
           ctx.moveTo(-18, -4.5);
@@ -5750,9 +6410,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         const dyingFlash =
           s.playerDyingTimer > 0 && Math.floor(s.playerDyingTimer * 24) % 2 === 0;
-        ctx.fillStyle = dyingFlash ? '#FCA5A5' : '#0E7490';
-        ctx.strokeStyle = dyingFlash ? '#FFFFFF' : '#22D3EE';
-        ctx.lineWidth = 2.4;
+        ctx.fillStyle = dyingFlash
+          ? '#FCA5A5'
+          : overLv >= 3
+            ? '#0F172A'
+            : '#0E7490';
+        ctx.strokeStyle = dyingFlash
+          ? '#FFFFFF'
+          : overLv >= 2
+            ? patAccent
+            : overLv >= 1
+              ? '#67E8F9'
+              : '#22D3EE';
+        ctx.lineWidth = overLv >= 3 ? 2.8 : 2.4;
         ctx.beginPath();
         ctx.moveTo(28, 0);
         ctx.lineTo(-10, -16);
@@ -5766,10 +6436,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = dyingFlash ? '#FFFFFF' : '#67E8F9';
+        // Cockpit canopy & Over III nose emitter crystal
+        ctx.fillStyle = dyingFlash
+          ? '#FFFFFF'
+          : overLv >= 3
+            ? patAccent
+            : '#67E8F9';
         ctx.beginPath();
         ctx.ellipse(5, 0, 8, 3.2, 0, 0, Math.PI * 2);
         ctx.fill();
+
+        if (overLv >= 3 && s.playerDyingTimer === 0) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(28, 0, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
 
         if (p.shield === 0) {
           // シールド0時は中央の4pxコア当たり判定を明確に可視化
@@ -6362,16 +7044,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const st = getCurrentCourse();
         const pattern = UPGRADE_PATTERNS[s.patternId];
         const isMaxLevel = s.level >= MAX_WEAPON_LEVEL;
-      const nextStep =
-        !isMaxLevel && s.upgradeIndex < pattern.steps.length
-          ? pattern.steps[s.upgradeIndex].label
-          : s.hiddenEvolutionUnlocked
-            ? s.player.shield < s.player.maxShield
-              ? `OVERDRIVE ★ · SHIELD +1 (${(s.shieldScoreRequired - s.shieldScoreProgress).toLocaleString()} PTS)`
-              : `OVERDRIVE ★ (次回 ${s.shieldScoreRequired.toLocaleString()} PTS)`
-            : s.player.shield < s.player.maxShield
-              ? `SHIELD +1 (${(s.shieldScoreRequired - s.shieldScoreProgress).toLocaleString()} PTS)`
-              : `LV MAX (次回 ${s.shieldScoreRequired.toLocaleString()} PTS)`;
+        const nextStep =
+          !isMaxLevel && s.upgradeIndex < pattern.steps.length
+            ? pattern.steps[s.upgradeIndex].label
+            : formatOverUpgradeLabel(
+                s.overLevel,
+                s.player.shield,
+                s.player.maxShield,
+                s.shieldScoreProgress,
+                s.shieldScoreRequired,
+              );
 
         const activeBossQuiz =
           s.boss && s.boss.quizState !== 'none' && s.boss.quizQuestion ? s.boss : null;
@@ -6396,6 +7078,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           xpToNext: s.xpToNext,
           shieldScoreProgress: s.shieldScoreProgress,
           shieldScoreRequired: s.shieldScoreRequired,
+          overLevel: s.overLevel,
           hiddenEvolution: s.hiddenEvolutionUnlocked,
           postMaxShieldMilestones: s.postMaxShieldMilestones,
           combo: s.combo,

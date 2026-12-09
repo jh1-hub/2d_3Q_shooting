@@ -276,13 +276,16 @@ export const PatternMiniDiagram: React.FC<{
   );
 };
 
-export const CoursePreviewSvg: React.FC<{course: CourseResource}> = ({
-  course,
-}) => {
+export const CoursePreviewSvg: React.FC<{
+  course: CourseResource;
+  className?: string;
+}> = ({course, className}) => {
   return (
     <svg
       viewBox="0 0 180 56"
-      className="w-full h-14 rounded border border-slate-800/90"
+      className={
+        className ?? 'w-full h-14 rounded border border-slate-800/90'
+      }
       style={{background: `linear-gradient(180deg, ${course.skyTop}, ${course.skyBottom})`}}
     >
       {/* Course-specific backdrop silhouette */}

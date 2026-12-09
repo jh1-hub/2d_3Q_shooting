@@ -18,6 +18,7 @@ import {
   Trophy,
   Volume2,
   VolumeX,
+  Wrench,
   X,
 } from 'lucide-react';
 import {COURSES, UPGRADE_PATTERNS, WEAPONS} from '../game/data';
@@ -149,15 +150,21 @@ export const GameView: React.FC = () => {
   const [progress, setProgress] = useState<PlayerProgress>(readProgress);
   const [selectedPattern, setSelectedPattern] =
     useState<UpgradePatternId>('missile_guard');
-  const [selectedCourse, setSelectedCourse] = useState<CourseId>('neon_city');
+  const [selectedCourse, setSelectedCourse] = useState<CourseId>('orbital');
   const [selectedDifficulty, setSelectedDifficulty] =
     useState<DifficultyMode>('normal');
   const [revengeMode, setRevengeMode] = useState(false);
+  const [debugMode, setDebugMode] = useState(false);
+  const [debugStartStage, setDebugStartStage] = useState<number>(8);
+  const [debugStartHalf, setDebugStartHalf] = useState<1 | 2>(2);
+  const [debugStartAtBoss, setDebugStartAtBoss] = useState<boolean>(false);
+  const [debugWeaponLv, setDebugWeaponLv] = useState<number>(10);
+  const [debugOverLevel, setDebugOverLevel] = useState<0 | 1 | 2 | 3>(3);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [highScoresOpen, setHighScoresOpen] = useState(false);
   const [collectionOpen, setCollectionOpen] = useState(false);
   const [highScoreCourseTab, setHighScoreCourseTab] =
-    useState<CourseId>('neon_city');
+    useState<CourseId>('orbital');
   const tabStripRef = useRef<HTMLDivElement | null>(null);
   const [tabScrollState, setTabScrollState] = useState({
     overflow: false,
@@ -330,7 +337,8 @@ export const GameView: React.FC = () => {
     xp: 0,
     xpToNext: 40,
     shieldScoreProgress: 0,
-    shieldScoreRequired: 50000,
+    shieldScoreRequired: 28000,
+    overLevel: 0,
     hiddenEvolution: false,
     postMaxShieldMilestones: 0,
     combo: 0,
@@ -542,9 +550,10 @@ export const GameView: React.FC = () => {
     if (isMobileViewportDevice()) {
       void enterImmersiveFullscreen();
     }
-    const effectivePattern = isPatternUnlocked(selectedPattern, progress)
-      ? selectedPattern
-      : 'missile_guard';
+    const effectivePattern =
+      debugMode || isPatternUnlocked(selectedPattern, progress)
+        ? selectedPattern
+        : 'missile_guard';
     if (effectivePattern !== selectedPattern) {
       setSelectedPattern(effectivePattern);
     }
@@ -553,10 +562,24 @@ export const GameView: React.FC = () => {
       effectivePattern,
       selectedCourse,
       selectedDifficulty,
-      undefined,
+      debugMode
+        ? {
+            startStage: debugStartStage,
+            startHalf: debugStartHalf,
+            startAtBoss: debugStartAtBoss,
+            weaponPowerLevel: debugWeaponLv,
+            overLevel: debugOverLevel,
+          }
+        : undefined,
       revengeMode,
     );
   }, [
+    debugMode,
+    debugOverLevel,
+    debugStartAtBoss,
+    debugStartHalf,
+    debugStartStage,
+    debugWeaponLv,
     enterImmersiveFullscreen,
     progress,
     revengeMode,
@@ -732,27 +755,39 @@ export const GameView: React.FC = () => {
           <div className="w-full flex items-center gap-2">
             <span
               className={`text-[11px] font-mono font-semibold tabular-nums whitespace-nowrap ${
-                hud.hiddenEvolution
-                  ? 'text-amber-300'
-                  : hud.isMaxLevel
-                    ? 'text-sky-300'
-                    : 'text-emerald-300'
+                hud.overLevel >= 3
+                  ? 'text-fuchsia-300'
+                  : hud.overLevel === 2
+                    ? 'text-amber-300'
+                    : hud.overLevel === 1
+                      ? 'text-cyan-300'
+                      : hud.isMaxLevel
+                        ? 'text-sky-300'
+                        : 'text-emerald-300'
               }`}
             >
-              {hud.hiddenEvolution
-                ? 'LV MAX ★'
-                : hud.isMaxLevel
-                  ? 'LV MAX'
-                  : `LV ${hud.level}`}
+              {hud.overLevel >= 3
+                ? 'OVER III ★'
+                : hud.overLevel === 2
+                  ? 'OVER II ★'
+                  : hud.overLevel === 1
+                    ? 'OVER I'
+                    : hud.isMaxLevel
+                      ? 'LV MAX'
+                      : `LV ${hud.level}`}
             </span>
             <div className="flex-1 h-2 bg-slate-900/90 border border-slate-700/80 rounded-sm overflow-hidden">
               <div
                 className={`h-full transition-[width] duration-150 ${
-                  hud.hiddenEvolution
-                    ? 'bg-amber-400'
-                    : hud.isMaxLevel
-                      ? 'bg-sky-400'
-                      : 'bg-emerald-400'
+                  hud.overLevel >= 3
+                    ? 'bg-gradient-to-r from-amber-400 via-rose-400 to-fuchsia-400'
+                    : hud.overLevel === 2
+                      ? 'bg-amber-400'
+                      : hud.overLevel === 1
+                        ? 'bg-cyan-400'
+                        : hud.isMaxLevel
+                          ? 'bg-sky-400'
+                          : 'bg-emerald-400'
                 }`}
                 style={{width: `${xpPercent}%`}}
               />
@@ -1319,27 +1354,39 @@ export const GameView: React.FC = () => {
             <div className="sm:hidden flex items-center justify-between gap-3 text-[11px] font-mono">
               <span
                 className={`font-semibold tabular-nums whitespace-nowrap ${
-                  hud.hiddenEvolution
-                    ? 'text-amber-300'
-                    : hud.isMaxLevel
-                      ? 'text-sky-300'
-                      : 'text-emerald-300'
+                  hud.overLevel >= 3
+                    ? 'text-fuchsia-300'
+                    : hud.overLevel === 2
+                      ? 'text-amber-300'
+                      : hud.overLevel === 1
+                        ? 'text-cyan-300'
+                        : hud.isMaxLevel
+                          ? 'text-sky-300'
+                          : 'text-emerald-300'
                 }`}
               >
-                {hud.hiddenEvolution
-                  ? 'LV MAX ★'
-                  : hud.isMaxLevel
-                    ? 'LV MAX'
-                    : `LV ${hud.level}`}
+                {hud.overLevel >= 3
+                  ? 'OVER III ★'
+                  : hud.overLevel === 2
+                    ? 'OVER II ★'
+                    : hud.overLevel === 1
+                      ? 'OVER I'
+                      : hud.isMaxLevel
+                        ? 'LV MAX'
+                        : `LV ${hud.level}`}
               </span>
               <div className="flex-1 h-1.5 bg-slate-900 border border-slate-700 rounded-sm overflow-hidden">
                 <div
                   className={`h-full ${
-                    hud.hiddenEvolution
-                      ? 'bg-amber-400'
-                      : hud.isMaxLevel
-                        ? 'bg-sky-400'
-                        : 'bg-emerald-400'
+                    hud.overLevel >= 3
+                      ? 'bg-gradient-to-r from-amber-400 via-rose-400 to-fuchsia-400'
+                      : hud.overLevel === 2
+                        ? 'bg-amber-400'
+                        : hud.overLevel === 1
+                          ? 'bg-cyan-400'
+                          : hud.isMaxLevel
+                            ? 'bg-sky-400'
+                            : 'bg-emerald-400'
                   }`}
                   style={{width: `${xpPercent}%`}}
                 />
@@ -1359,27 +1406,39 @@ export const GameView: React.FC = () => {
         <div className="sm:hidden pointer-events-none absolute inset-x-0 bottom-0 px-3 py-2 flex items-center justify-between gap-3 bg-gradient-to-t from-slate-950/85 to-transparent text-[11px] font-mono">
           <span
             className={`font-semibold tabular-nums whitespace-nowrap ${
-              hud.hiddenEvolution
-                ? 'text-amber-300'
-                : hud.isMaxLevel
-                  ? 'text-sky-300'
-                  : 'text-emerald-300'
+              hud.overLevel >= 3
+                ? 'text-fuchsia-300'
+                : hud.overLevel === 2
+                  ? 'text-amber-300'
+                  : hud.overLevel === 1
+                    ? 'text-cyan-300'
+                    : hud.isMaxLevel
+                      ? 'text-sky-300'
+                      : 'text-emerald-300'
             }`}
           >
-            {hud.hiddenEvolution
-              ? 'LV MAX ★'
-              : hud.isMaxLevel
-                ? 'LV MAX'
-                : `LV ${hud.level}`}
+            {hud.overLevel >= 3
+              ? 'OVER III ★'
+              : hud.overLevel === 2
+                ? 'OVER II ★'
+                : hud.overLevel === 1
+                  ? 'OVER I'
+                  : hud.isMaxLevel
+                    ? 'LV MAX'
+                    : `LV ${hud.level}`}
           </span>
           <div className="flex-1 h-1.5 bg-slate-900 border border-slate-700 rounded-sm overflow-hidden">
             <div
               className={`h-full ${
-                hud.hiddenEvolution
-                  ? 'bg-amber-400'
-                  : hud.isMaxLevel
-                    ? 'bg-sky-400'
-                    : 'bg-emerald-400'
+                hud.overLevel >= 3
+                  ? 'bg-gradient-to-r from-amber-400 via-rose-400 to-fuchsia-400'
+                  : hud.overLevel === 2
+                    ? 'bg-amber-400'
+                    : hud.overLevel === 1
+                      ? 'bg-cyan-400'
+                      : hud.isMaxLevel
+                        ? 'bg-sky-400'
+                        : 'bg-emerald-400'
               }`}
               style={{width: `${xpPercent}%`}}
             />
@@ -1404,110 +1463,189 @@ export const GameView: React.FC = () => {
       {/* TITLE MENU WITH COURSE & PRE-STAGE AUTO-UPGRADE PATTERN SELECTOR */}
       {gameState === 'TITLE_MENU' && (
         <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-[2px] flex items-start sm:items-center justify-center p-2.5 pt-16 sm:p-5 sm:pt-16 overflow-y-auto">
-          <div className="w-full max-w-6xl bg-slate-900/95 border border-slate-700/80 rounded-2xl p-4 sm:p-6 md:p-7 flex flex-col gap-4 md:gap-5 shadow-2xl my-auto">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <div className="text-xs font-mono text-cyan-400 mb-0.5">
-                  2157 NEO-CITY · QUIZ &amp; HORIZONTAL SHMUP
+          <div className="w-full max-w-6xl flex flex-col gap-3 my-auto">
+            {/* Window 1: Title & Learning Course Window */}
+            <div className="bg-slate-900/95 border border-cyan-500/35 rounded-2xl p-4 sm:p-5 flex flex-col gap-3.5 shadow-2xl">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <div className="text-xs font-mono text-cyan-400 mb-0.5">
+                    2157 NEO-CITY · QUIZ &amp; HORIZONTAL SHMUP
+                  </div>
+                  <h1 className="font-display text-2xl md:text-3xl font-extrabold text-white tracking-tight">
+                    ARROW-01
+                  </h1>
                 </div>
-                <h1 className="font-display text-2xl md:text-3xl font-extrabold text-white tracking-tight">
-                  ARROW-01
-                </h1>
+                <div className="flex items-center gap-3">
+                  <div className="text-xs font-mono tabular-nums text-slate-400">
+                    HIGH SCORE:{' '}
+                    <span className="text-white font-semibold">
+                      {highScore.toLocaleString()}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHighScoreCourseTab(selectedCourse);
+                      setHighScoresOpen(true);
+                    }}
+                    className="px-3 py-1.5 text-xs font-mono font-semibold text-amber-300 bg-slate-950/80 hover:bg-slate-800 border border-amber-400/50 hover:border-amber-300 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Trophy className="w-3.5 h-3.5" />
+                    HIGH SCORE
+                  </button>
+                </div>
               </div>
-              <div className="flex items-center gap-3">
-                <div className="text-xs font-mono tabular-nums text-slate-400">
-                  HIGH SCORE:{' '}
-                  <span className="text-white font-semibold">
-                    {highScore.toLocaleString()}
+
+              {/* Primary Learning Focus: Tall Wide Comprehensive Course 01 Above + Slimmer Category Courses 02-04 Below */}
+              <div className="bg-slate-950/55 border border-cyan-500/20 rounded-xl p-3 sm:p-3.5 flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="text-xs font-mono font-bold tracking-[0.18em] text-cyan-300 whitespace-nowrap">
+                    LEARNING COURSE
+                  </span>
+                  <span className="text-xs font-medium text-slate-200 whitespace-nowrap">
+                    出題分野・ステージを選択
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setHighScoreCourseTab(selectedCourse);
-                    setHighScoresOpen(true);
-                  }}
-                  className="px-3 py-1.5 text-xs font-mono font-semibold text-amber-300 bg-slate-950/80 hover:bg-slate-800 border border-amber-400/50 hover:border-amber-300 rounded-lg transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Trophy className="w-3.5 h-3.5" />
-                  HIGH SCORE
-                </button>
-              </div>
-            </div>
 
-            {/* Primary Learning Focus: 4-Course / Quiz Category Selector (always expanded) */}
-            <div className="bg-slate-950/55 border border-cyan-500/25 rounded-xl p-3 sm:p-4 flex flex-col gap-3">
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
-                <span className="text-xs font-mono font-bold tracking-[0.18em] text-cyan-300 whitespace-nowrap">
-                  LEARNING COURSE
-                </span>
-                <span className="text-xs font-medium text-slate-200 whitespace-nowrap">
-                  出題分野・ステージを選択
-                </span>
-              </div>
+              {/* Independent Comprehensive Course 01 (tall & wide hero card above 02-04) */}
+              {(() => {
+                const course01 = COURSES.orbital;
+                const active01 = selectedCourse === 'orbital';
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCourse('orbital')}
+                    className={`w-full text-left p-4 sm:p-5 rounded-xl border transition-colors cursor-pointer flex ${
+                      isVirtualLandscape
+                        ? 'flex-row items-center justify-between gap-4'
+                        : 'flex-col sm:flex-row sm:items-stretch justify-between gap-3.5 sm:gap-6'
+                    } ${
+                      active01
+                        ? 'bg-slate-800/95 border-amber-400 ring-1 ring-amber-400/35 shadow-lg shadow-amber-950/30'
+                        : 'bg-slate-900/75 border-slate-700/80 hover:border-amber-400/60'
+                    }`}
+                  >
+                    <div className="flex-1 min-w-0 flex flex-col justify-between gap-2.5">
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className="font-mono text-xs font-bold tracking-wider shrink-0"
+                            style={{color: course01.accentColor}}
+                          >
+                            {course01.code}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-400/40 font-mono text-[10px] font-semibold text-amber-300 shrink-0">
+                            総合コース
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-400 truncate">
+                            {course01.name}
+                          </span>
+                        </div>
 
-              <div
-                className={`grid gap-3 items-stretch ${
-                  isVirtualLandscape
-                    ? 'grid-cols-2'
-                    : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
-                }`}
-              >
-                {(Object.keys(COURSES) as CourseId[]).map((cid) => {
-                  const course = COURSES[cid];
-                  const active = selectedCourse === cid;
-                  return (
-                    <button
-                      key={cid}
-                      type="button"
-                      onClick={() => setSelectedCourse(cid)}
-                      className={`h-full text-left p-3 sm:p-3.5 rounded-xl border transition-colors cursor-pointer flex flex-col gap-2.5 ${
-                        active
-                          ? 'bg-slate-800/95 border-cyan-400 ring-1 ring-cyan-400/35 shadow-lg shadow-cyan-950/40'
-                          : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className="font-mono text-[11px] font-bold tracking-wider shrink-0"
-                          style={{color: course.accentColor}}
-                        >
-                          {course.code}
-                        </span>
-                        <span className="font-mono text-[10px] text-slate-400 truncate">
-                          {course.name}
-                        </span>
-                      </div>
-
-                      <div className="flex-1 flex flex-col justify-start">
-                        <div className="text-[10px] font-mono text-cyan-300/80 mb-0.5">
-                          出題分野
+                        <div className="text-[10px] font-mono text-cyan-300/80">
+                          メイン学習コース
                         </div>
                         <div
-                          className="text-sm lg:text-[15px] font-bold leading-snug"
+                          className="text-base sm:text-lg font-bold leading-snug"
+                          style={{color: active01 ? '#FFFFFF' : '#E2E8F0'}}
+                        >
+                          {course01.quizCategoryLabel}
+                        </div>
+                        <div className="text-xs text-slate-300 leading-relaxed">
+                          コース02〜04の全ジャンルからランダムに出題される総合チャレンジコース
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 text-[11px] font-mono text-slate-400">
+                        <span className="text-slate-200 font-semibold">
+                          STAGE 1–8
+                        </span>
+                        <span>·</span>
+                        <span>BOSS: {course01.bossName}</span>
+                      </div>
+                    </div>
+
+                    <div
+                      className={`flex items-center shrink-0 ${
+                        isVirtualLandscape ? 'w-72' : 'w-full sm:w-72 md:w-80'
+                      }`}
+                    >
+                      <CoursePreviewSvg
+                        course={course01}
+                        className={`w-full bg-[#050914] rounded-lg border border-slate-800/90 ${
+                          isVirtualLandscape ? 'h-24' : 'h-24 sm:h-28'
+                        }`}
+                      />
+                    </div>
+                  </button>
+                );
+              })()}
+
+              {/* Compact Category Courses 02–04 */}
+              <div
+                className={`grid gap-2.5 items-stretch ${
+                  isVirtualLandscape
+                    ? 'grid-cols-3'
+                    : 'grid-cols-1 sm:grid-cols-3'
+                }`}
+              >
+                {(['neon_city', 'foundry', 'cyber_vault'] as CourseId[]).map(
+                  (cid) => {
+                    const course = COURSES[cid];
+                    const active = selectedCourse === cid;
+                    return (
+                      <button
+                        key={cid}
+                        type="button"
+                        onClick={() => setSelectedCourse(cid)}
+                        className={`h-full text-left px-3 py-2 sm:py-2.5 rounded-lg border transition-colors cursor-pointer flex flex-col gap-1.5 ${
+                          active
+                            ? 'bg-slate-800/95 border-cyan-400 ring-1 ring-cyan-400/35 shadow-lg shadow-cyan-950/40'
+                            : 'bg-slate-900/70 border-slate-800 hover:border-slate-600'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="font-mono text-[10px] font-bold tracking-wider shrink-0"
+                            style={{color: course.accentColor}}
+                          >
+                            {course.code}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-400 truncate">
+                            {course.name}
+                          </span>
+                        </div>
+
+                        <div
+                          className="text-xs sm:text-[13px] font-bold leading-tight line-clamp-2 min-h-[2rem]"
                           style={{color: active ? '#FFFFFF' : '#E2E8F0'}}
                         >
                           {course.quizCategoryLabel}
                         </div>
-                      </div>
 
-                      <div className="mt-auto flex flex-col gap-1.5">
-                        <CoursePreviewSvg course={course} />
+                        <CoursePreviewSvg
+                          course={course}
+                          className="w-full h-7 sm:h-8 rounded border border-slate-800/90 mt-auto"
+                        />
+
                         <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
                           <span className="shrink-0">STAGE 1–8</span>
                           <span className="truncate">
                             BOSS: {course.bossName}
                           </span>
                         </div>
-                      </div>
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  },
+                )}
+              </div>
               </div>
             </div>
 
-            {/* Ship Type Selector (Collapsible on small screens, icon-only chevron) */}
-            <div className="border-t border-slate-800 pt-3 flex flex-col gap-2.5">
+            {/* Window 2: Ship Hangar & Launch Window */}
+            <div className="bg-slate-900/95 border border-amber-400/30 rounded-2xl p-4 sm:p-5 flex flex-col gap-3 shadow-2xl">
+              {/* Ship Type Selector (Collapsible on small screens, icon-only chevron) */}
+              <div className="flex flex-col gap-2.5">
               <button
                 type="button"
                 onClick={() => setShipSectionOpen((prev) => !prev)}
@@ -1568,7 +1706,7 @@ export const GameView: React.FC = () => {
                         pid,
                         progress,
                       );
-                      const unlocked = unlockStatus.unlocked;
+                      const unlocked = debugMode || unlockStatus.unlocked;
                       const active = unlocked && selectedPattern === pid;
                       return (
                         <button
@@ -1613,6 +1751,11 @@ export const GameView: React.FC = () => {
                             </div>
                             {unlocked ? (
                               <div className="flex items-center gap-1">
+                                {!unlockStatus.unlocked && debugMode && (
+                                  <span className="px-1.5 py-0.5 rounded bg-fuchsia-950/80 border border-fuchsia-400/50 text-[9px] font-mono text-fuchsia-300 mr-1">
+                                    DEBUG
+                                  </span>
+                                )}
                                 {pat.steps.slice(0, 4).map((step, i) => (
                                   <React.Fragment key={`${pid}-${i}`}>
                                     {i > 0 && (
@@ -1654,6 +1797,118 @@ export const GameView: React.FC = () => {
               )}
             </div>
 
+            {/* Temporary Debug Launch Bar */}
+            {debugMode && (
+              <div className="rounded-xl border border-fuchsia-500/45 bg-fuchsia-950/20 p-3 flex flex-wrap items-center gap-3 text-[11px] font-mono">
+                <span className="font-bold text-fuchsia-300 tracking-wider">
+                  DEBUG LAUNCH
+                </span>
+
+                <div className="flex items-center gap-1">
+                  <span className="text-slate-400 mr-1">STAGE</span>
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setDebugStartStage(st)}
+                      className={`px-2 py-1 rounded border cursor-pointer transition-colors ${
+                        debugStartStage === st
+                          ? 'bg-fuchsia-500 text-slate-950 border-fuchsia-300 font-bold'
+                          : 'bg-slate-900/80 text-slate-300 border-slate-700 hover:border-fuchsia-400/60'
+                      }`}
+                    >
+                      {st === 9 ? 'END' : st}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <span className="text-slate-400 mr-1">POS</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDebugStartAtBoss(false);
+                      setDebugStartHalf(1);
+                    }}
+                    className={`px-2 py-1 rounded border cursor-pointer ${
+                      !debugStartAtBoss && debugStartHalf === 1
+                        ? 'bg-cyan-400 text-slate-950 border-cyan-300 font-bold'
+                        : 'bg-slate-900/80 text-slate-300 border-slate-700'
+                    }`}
+                  >
+                    前半
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDebugStartAtBoss(false);
+                      setDebugStartHalf(2);
+                    }}
+                    className={`px-2 py-1 rounded border cursor-pointer ${
+                      !debugStartAtBoss && debugStartHalf === 2
+                        ? 'bg-cyan-400 text-slate-950 border-cyan-300 font-bold'
+                        : 'bg-slate-900/80 text-slate-300 border-slate-700'
+                    }`}
+                  >
+                    後半
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDebugStartAtBoss(true)}
+                    className={`px-2 py-1 rounded border cursor-pointer ${
+                      debugStartAtBoss
+                        ? 'bg-rose-500 text-white border-rose-300 font-bold'
+                        : 'bg-slate-900/80 text-slate-300 border-slate-700'
+                    }`}
+                  >
+                    BOSS
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <span className="text-slate-400 mr-1">LV</span>
+                  {[1, 5, 10].map((lv) => (
+                    <button
+                      key={lv}
+                      type="button"
+                      onClick={() => {
+                        setDebugWeaponLv(lv);
+                        if (lv < 10) setDebugOverLevel(0);
+                      }}
+                      className={`px-2 py-1 rounded border cursor-pointer ${
+                        debugWeaponLv === lv && debugOverLevel === 0
+                          ? 'bg-emerald-400 text-slate-950 border-emerald-300 font-bold'
+                          : 'bg-slate-900/80 text-slate-300 border-slate-700'
+                      }`}
+                    >
+                      {lv}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <span className="text-slate-400 mr-1">OVER</span>
+                  {([0, 1, 2, 3] as const).map((ov) => (
+                    <button
+                      key={ov}
+                      type="button"
+                      onClick={() => {
+                        setDebugOverLevel(ov);
+                        if (ov > 0) setDebugWeaponLv(10);
+                      }}
+                      className={`px-2 py-1 rounded border cursor-pointer ${
+                        debugOverLevel === ov
+                          ? 'bg-amber-400 text-slate-950 border-amber-300 font-bold'
+                          : 'bg-slate-900/80 text-slate-300 border-slate-700'
+                      }`}
+                    >
+                      {ov === 0 ? 'OFF' : ov === 1 ? 'I' : ov === 2 ? 'II' : 'III'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
               <div className="flex flex-wrap items-center gap-3">
                 <div className="inline-flex items-center p-1 rounded-lg bg-slate-950/90 border border-slate-800">
@@ -1693,6 +1948,26 @@ export const GameView: React.FC = () => {
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>REVENGE</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !debugMode;
+                    setDebugMode(next);
+                    if (!next && !isPatternUnlocked(selectedPattern, progress)) {
+                      setSelectedPattern('missile_guard');
+                    }
+                  }}
+                  aria-pressed={debugMode}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-mono font-bold rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    debugMode
+                      ? 'bg-fuchsia-500/20 border-fuchsia-400 text-fuchsia-300'
+                      : 'bg-slate-950/90 border-slate-800 text-slate-400 hover:text-fuchsia-300 hover:border-fuchsia-400/50'
+                  }`}
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  <span>DEBUG</span>
                 </button>
 
                 {revengeMode && (
@@ -1740,6 +2015,7 @@ export const GameView: React.FC = () => {
                     : `LOADING ${Math.round(bgmLoad.progress * 100)}%`}
               </button>
             </div>
+            </div>
           </div>
         </div>
       )}
@@ -1767,7 +2043,13 @@ export const GameView: React.FC = () => {
               <div>
                 <div className="text-slate-400">到達レベル</div>
                 <div className="text-base font-bold text-emerald-300 mt-0.5">
-                  LV {hud.level}
+                  {hud.overLevel >= 3
+                    ? 'OVER III ★'
+                    : hud.overLevel === 2
+                      ? 'OVER II ★'
+                      : hud.overLevel === 1
+                        ? 'OVER I'
+                        : `LV ${hud.level}`}
                 </div>
               </div>
               <div>
@@ -1866,8 +2148,17 @@ export const GameView: React.FC = () => {
                     <span className="text-rose-400 mr-1.5">HARD</span>
                   )}
                   {hud.isEndless
-                    ? `ENDLESS L${hud.endlessLoop} (LV ${hud.level})`
-                    : `STAGE ${hud.stageNumber} (LV ${hud.level})`}
+                    ? `ENDLESS L${hud.endlessLoop}`
+                    : `STAGE ${hud.stageNumber}`}{' '}
+                  (
+                  {hud.overLevel >= 3
+                    ? 'OVER III ★'
+                    : hud.overLevel === 2
+                      ? 'OVER II ★'
+                      : hud.overLevel === 1
+                        ? 'OVER I'
+                        : `LV ${hud.level}`}
+                  )
                 </div>
               </div>
               <div>
@@ -2104,13 +2395,13 @@ export const GameView: React.FC = () => {
                     },
                     {
                       id: 'upgrade',
-                      title: '武装レベルアップ・Lv10上限と隠し強化',
-                      body: '経験値チップで自動進化します（最大Lv10）。レベルアップ時のシールド獲得は一度取得済みの場合ポイントへ変換されます（初回MAXでポイントになった分は後で減少時に取得可能）。Lv10到達後は一定スコア達成ごとにシールドが回復し、この取得ラインを2回踏破すると各機体の隠し強化が解放されます（クイズ誤答によるパワーダウンで失われますが、再度2回踏破すると再取得できます）。',
+                      title: '武装レベルアップ・Lv10上限と3段階Over進化',
+                      body: '経験値チップで自動進化します（最大Lv10）。Lv10到達後はスコア達成ごとにシールド回復とともにOVER I → OVER II → OVER IIIの3段階で機体と武装が強化され、OVER IIIでは各機体固有の最終演出とオプション連携（TYPE-Dは極太収束レーザー）が解放されます（クイズ誤答によるパワーダウンで1段階戻りますが、スコア達成で再取得できます）。',
                     },
                     {
                       id: 'gate_quiz',
                       title: 'ステージ前半・後半の4択クイズゲート',
-                      body: '各ステージ前半・後半の突入前に30秒制限のゲート選択が発生します（コース01〜03は各専門ジャンル、04は全ジャンルから出題）。時間経過で自機は右へ進み、正解ゲートを通ると+1000点・通常通りアイテムが出現します。不正解・時間切れの場合は-1000点・取得経験値全体が20%低下（LvMAX時のシールド累計スコアは維持）し、そのエリアではアイテムが出現せず敵弾が貫通属性になります。',
+                      body: '各ステージ前半・後半の突入前に30秒制限のゲート選択が発生します（コース01は全ジャンル総合、02〜04は各専門ジャンルから出題）。時間経過で自機は右へ進み、正解ゲートを通ると+1000点・通常通りアイテムが出現します。不正解・時間切れの場合は-1000点・取得経験値全体が20%低下（LvMAX時のシールド累計スコアは維持）し、そのエリアではアイテムが出現せず敵弾が貫通属性になります。',
                     },
                     {
                       id: 'boss_quiz',
@@ -2198,10 +2489,10 @@ export const GameView: React.FC = () => {
               >
                 {(
                   [
-                    {id: 'neon_city', code: '01', shortName: 'SKYWAY'},
-                    {id: 'foundry', code: '02', shortName: 'FOUNDRY'},
-                    {id: 'cyber_vault', code: '03', shortName: 'MATRIX'},
-                    {id: 'orbital', code: '04', shortName: 'ORBITAL'},
+                    {id: 'orbital', code: '01', shortName: 'ORBITAL'},
+                    {id: 'neon_city', code: '02', shortName: 'SKYWAY'},
+                    {id: 'foundry', code: '03', shortName: 'FOUNDRY'},
+                    {id: 'cyber_vault', code: '04', shortName: 'MATRIX'},
                   ] as const
                 ).map(({id: cid, code, shortName}) => {
                   const course = COURSES[cid];

@@ -128,6 +128,7 @@ export interface HudSnapshot {
   xpToNext: number;
   shieldScoreProgress: number;
   shieldScoreRequired: number;
+  overLevel: 0 | 1 | 2 | 3;
   hiddenEvolution: boolean;
   postMaxShieldMilestones: number;
   combo: number;
