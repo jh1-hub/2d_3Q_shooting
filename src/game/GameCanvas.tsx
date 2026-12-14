@@ -219,6 +219,7 @@ interface EnemyEntity {
   age: number;
   flashTimer: number;
   baseY: number;
+  scoreBonusMult?: number;
 }
 
 interface ShieldShard {
@@ -273,6 +274,7 @@ interface BossEntity {
   piercingQuizActive: boolean;
   consecutiveQuizMisses: number;
   quizBoostTier: number;
+  scoreBonusMult?: number;
 }
 
 interface ItemEntity {
@@ -1797,21 +1799,31 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         : 0;
       const baseGroupCount =
         pick === 'drone'
-          ? attackStageNum >= 5 || s.isEndless
+          ? s.isEndless
             ? 5
-            : attackStageNum >= 2
-              ? 4
-              : 3
-          : pick === 'interceptor' || pick === 'insect'
-            ? s.isEndless
-              ? 3
+            : attackStageNum >= 6
+              ? 6
               : attackStageNum >= 4
-                ? course.id === 'cyber_vault'
+                ? 5
+                : attackStageNum >= 2
                   ? 4
                   : 3
-                : course.id === 'cyber_vault'
-                  ? 3
-                  : 2
+          : pick === 'interceptor' || pick === 'insect'
+            ? s.isEndless
+              ? course.id === 'cyber_vault'
+                ? 4
+                : 3
+              : attackStageNum >= 6
+                ? course.id === 'cyber_vault'
+                  ? 5
+                  : 4
+                : attackStageNum >= 4
+                  ? course.id === 'cyber_vault'
+                    ? 4
+                    : 3
+                  : course.id === 'cyber_vault'
+                    ? 3
+                    : 2
             : pick === 'turret'
               ? s.isEndless || attackStageNum >= 5 || course.id === 'foundry'
                 ? 2
@@ -1896,13 +1908,46 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           y = Math.max(52, Math.min(LOGICAL_H - 52, baseY + (i - (groupCount - 1) / 2) * 52));
         }
 
-        // 最弱の小型ドローンは通常ステージでは1発撃破(7HP)、エンドレスはループごとに強化（HARDは耐久1.5倍）
+        // 自機レベル連動の動的HP補正（案1）＋ 小型群れ vs 中〜大型重装甲の役割分化（案3）
         const hardHpMult = s.difficulty === 'hard' ? 1.5 : 1;
+        const effectiveLv = s.level + s.overLevel * 1.4;
+        const adaptiveBlend = s.isEndless
+          ? Math.max(0.15, 1 - endlessLoop * 0.25)
+          : 1;
+        const stageRoleBlend = s.isEndless
+          ? 1
+          : Math.min(1, Math.max(0, (stNum - 1) / 2));
+        const roleMult =
+          unitType === 'heavy'
+            ? 1 + 0.75 * stageRoleBlend
+            : unitType === 'heli'
+              ? 1 + 0.45 * stageRoleBlend
+              : unitType === 'turret'
+                ? 1 + 0.25 * stageRoleBlend
+                : 1;
+        const isHeavyArmored =
+          unitType === 'turret' || unitType === 'heli' || unitType === 'heavy';
+        const adaptiveLight =
+          1 + Math.max(0, effectiveLv - 2) * 0.08 * adaptiveBlend;
+        const adaptiveHeavy =
+          1 + Math.max(0, effectiveLv - 2) * 0.105 * adaptiveBlend;
+        const adaptiveMult = isHeavyArmored ? adaptiveHeavy : adaptiveLight;
         const baseMaxHp =
           unitType === 'drone' && !s.isEndless
-            ? 7
-            : Math.max(7, Math.round(unitTpl.hp * stageFactor));
+            ? Math.max(
+                7,
+                Math.round(
+                  unitTpl.hp *
+                    (1 + (stageFactor - 1) * 0.55) *
+                    (1 + (adaptiveLight - 1) * 0.65),
+                ),
+              )
+            : Math.max(
+                7,
+                Math.round(unitTpl.hp * stageFactor * roleMult * adaptiveMult),
+              );
         const maxHp = Math.round(baseMaxHp * hardHpMult);
+        const scoreBonusMult = 1 + Math.max(0, adaptiveMult - 1) * 0.22;
 
         const speedMult = s.isEndless
           ? 1.02 + Math.min(0.55, endlessLoop * 0.06) + Math.random() * 0.18
@@ -1925,6 +1970,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           fireTimer: (0.85 + Math.random() * unitTpl.fireCooldown) * cooldownScale,
           age: i * 0.35,
           flashTimer: 0,
+          scoreBonusMult,
         });
       }
     };
@@ -2017,7 +2063,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ? 3.4 + s.endlessLoop * 0.85 + s.endlessLoop * s.endlessLoop * 0.14
         : 1 + (s.stageNumber - 1) * 0.34;
       const hardHpMult = s.difficulty === 'hard' ? 1.5 : 1;
-      const maxHp = Math.round(1350 * scale * hardHpMult);
+      const effectiveLv = s.level + s.overLevel * 1.4;
+      const adaptiveBlend = s.isEndless
+        ? Math.max(0.15, 1 - s.endlessLoop * 0.25)
+        : 1;
+      const adaptiveBossMult =
+        1 + Math.max(0, effectiveLv - 2) * 0.105 * adaptiveBlend;
+      const maxHp = Math.round(1350 * scale * adaptiveBossMult * hardHpMult);
+      const bossScoreBonusMult =
+        1 + Math.max(0, adaptiveBossMult - 1) * 0.22;
       const displayName = getBossDisplayName();
       s.warningText = displayName;
       s.warningTimer = Math.max(s.warningTimer, 1.5);
@@ -2062,6 +2116,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         piercingQuizActive: false,
         consecutiveQuizMisses: 0,
         quizBoostTier: 0,
+        scoreBonusMult: bossScoreBonusMult,
       };
       s.boss = boss;
       startBossQuiz(boss);
@@ -4193,7 +4248,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (e.hp <= 0) {
           const tpl = ENEMIES[e.type];
           s.enemiesDefeated += 1;
-          const gained = addScore(tpl.scoreValue);
+          const gained = addScore(
+            Math.round(tpl.scoreValue * (e.scoreBonusMult ?? 1)),
+          );
           s.floatingTexts.push({
             x: e.x,
             y: e.y - e.radius * 0.55,
@@ -4280,7 +4337,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             triggerShake(13, 0.5);
             spawnParticles(boss.x, boss.y, '#F43F5E', 58, 350, true);
             spawnParticles(boss.x, boss.y, '#22D3EE', 38, 290, true);
-            const gained = addScore(4500);
+            const gained = addScore(
+              Math.round(4500 * (boss.scoreBonusMult ?? 1)),
+            );
             s.floatingTexts.push({
               x: boss.x,
               y: boss.y - 44,

@@ -50,16 +50,23 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: ['apple-touch-icon.png', 'icon.svg'],
         manifest: pwaManifest,
         workbox: {
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mp3,mid}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mid}'],
           cleanupOutdatedCaches: true,
-          clientsClaim: true,
-          skipWaiting: true,
           runtimeCaching: [
+            {
+              urlPattern: /\.mp3(\?.*)?$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'bgm-mp3-cache',
+                expiration: {maxEntries: 8, maxAgeSeconds: 60 * 60 * 24 * 365},
+                cacheableResponse: {statuses: [0, 200]},
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'StaleWhileRevalidate',

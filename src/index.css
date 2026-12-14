@@ -9,7 +9,7 @@
 @layer base {
   html,
   body {
-    background-color: #070b14;
+    background-color: #050811;
     color: #f1f5f9;
     font-family: var(--font-sans);
     overscroll-behavior: none;
