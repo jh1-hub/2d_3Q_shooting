@@ -137,6 +137,7 @@ export interface HudSnapshot {
   difficulty: DifficultyMode;
   stageNumber: number;
   stageHalf: 1 | 2;
+  isTutorial?: boolean;
   itemsEnabled: boolean;
   isEndless: boolean;
   endlessLoop: number;

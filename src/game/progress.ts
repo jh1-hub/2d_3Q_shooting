@@ -2,6 +2,7 @@ import {UpgradePatternId} from './types';
 
 export interface PlayerProgress {
   totalPlays: number;
+  tutorialCompleted: boolean;
   clearedStage8: boolean;
   enteredEndless: boolean;
   solvedTermIds: number[];
@@ -13,6 +14,7 @@ const PROGRESS_KEY = 'arrow01_progress_v1';
 
 const DEFAULT_PROGRESS: PlayerProgress = {
   totalPlays: 0,
+  tutorialCompleted: false,
   clearedStage8: false,
   enteredEndless: false,
   solvedTermIds: [],
@@ -83,11 +85,21 @@ export function readProgress(): PlayerProgress {
       .map(Number)
       .sort((a, b) => a - b);
 
+    const parsedTotalPlays =
+      typeof parsed.totalPlays === 'number' && Number.isFinite(parsed.totalPlays)
+        ? Math.max(0, Math.floor(parsed.totalPlays))
+        : 0;
+    const parsedTutorialCompleted =
+      typeof parsed.tutorialCompleted === 'boolean'
+        ? parsed.tutorialCompleted
+        : parsedTotalPlays > 0 ||
+          solvedTermIds.length > 0 ||
+          Boolean(parsed.clearedStage8) ||
+          Boolean(parsed.enteredEndless);
+
     return {
-      totalPlays:
-        typeof parsed.totalPlays === 'number' && Number.isFinite(parsed.totalPlays)
-          ? Math.max(0, Math.floor(parsed.totalPlays))
-          : 0,
+      totalPlays: parsedTotalPlays,
+      tutorialCompleted: parsedTutorialCompleted,
       clearedStage8: Boolean(parsed.clearedStage8),
       enteredEndless: Boolean(parsed.enteredEndless),
       solvedTermIds,
@@ -128,6 +140,17 @@ export function recordStage8Clear(): PlayerProgress {
   const next: PlayerProgress = {
     ...current,
     clearedStage8: true,
+  };
+  writeProgress(next);
+  return next;
+}
+
+export function recordTutorialCompleted(): PlayerProgress {
+  const current = readProgress();
+  if (current.tutorialCompleted) return current;
+  const next: PlayerProgress = {
+    ...current,
+    tutorialCompleted: true,
   };
   writeProgress(next);
   return next;
@@ -182,6 +205,10 @@ export function recordWrongTerm(termId: number): PlayerProgress {
   };
   writeProgress(next);
   return next;
+}
+
+export function isHardModeUnlocked(progress: PlayerProgress): boolean {
+  return progress.clearedStage8 || progress.enteredEndless;
 }
 
 export function isPatternUnlocked(

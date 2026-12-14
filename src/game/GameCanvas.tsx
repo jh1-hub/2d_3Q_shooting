@@ -21,14 +21,20 @@ export const LOGICAL_H = 720;
 
 const MAX_WEAPON_LEVEL = 10;
 const INITIAL_SHIELD_SCORE_REQ = 28000;
-const OVER_MILESTONE_SCORE_REQS = [28000, 48000, 650000] as const;
-const POST_OVER_MAX_SCORE_REQ = 150000;
+const SHIELD_MILESTONE_SCORE_REQS = [
+  28000, 48000, 85000, 145000, 250000, 440000, 800000,
+] as const;
+const OVER_III_SCORE_REQ = 650000;
 
 function getShieldScoreReqForMilestone(milestoneCount: number): number {
-  if (milestoneCount < OVER_MILESTONE_SCORE_REQS.length) {
-    return OVER_MILESTONE_SCORE_REQS[Math.max(0, milestoneCount)];
+  if (milestoneCount < SHIELD_MILESTONE_SCORE_REQS.length) {
+    return SHIELD_MILESTONE_SCORE_REQS[Math.max(0, milestoneCount)];
   }
-  return POST_OVER_MAX_SCORE_REQ;
+  const extraSteps = milestoneCount - (SHIELD_MILESTONE_SCORE_REQS.length - 1);
+  return Math.round(
+    SHIELD_MILESTONE_SCORE_REQS[SHIELD_MILESTONE_SCORE_REQS.length - 1] *
+      Math.pow(1.9, extraSteps),
+  );
 }
 
 function formatOverUpgradeLabel(
@@ -37,6 +43,7 @@ function formatOverUpgradeLabel(
   maxShield: number,
   shieldScoreProgress: number,
   shieldScoreRequired: number,
+  over3ScoreProgress: number,
 ): string {
   const rem = Math.max(0, shieldScoreRequired - shieldScoreProgress).toLocaleString();
   const shieldHint = shield < maxShield ? 'SHIELD +1 & ' : '';
@@ -47,11 +54,14 @@ function formatOverUpgradeLabel(
     return `OVER I ★ · 次回 ${shieldHint}OVER II (${rem} PTS)`;
   }
   if (overLevel === 2) {
-    return `OVER II ★★ · 次回 ${shieldHint}OVER III (${rem} PTS)`;
+    const over3Rem = Math.max(0, OVER_III_SCORE_REQ - over3ScoreProgress).toLocaleString();
+    const shieldPart =
+      shield < maxShield ? `SHIELD +1 (${rem}) · ` : `SHIELD (${rem}) · `;
+    return `OVER II ★★ · ${shieldPart}OVER III (${over3Rem} PTS)`;
   }
   return shield < maxShield
     ? `OVER MAX ★★★ · SHIELD +1 (${rem} PTS)`
-    : `OVER MAX ★★★ (次回 ${rem} PTS)`;
+    : `OVER MAX ★★★ (SHIELD満タン · 次回 ${rem} PTS)`;
 }
 
 const QUIZ_TIME_LIMIT_SEC = 30;
@@ -312,9 +322,11 @@ interface FloatingText {
 }
 
 export interface DebugRunConfig {
+  startTutorial?: boolean;
   startStage?: number;
   startHalf?: 1 | 2;
   startAtBoss?: boolean;
+  startStage8Ending?: boolean;
   weaponPowerLevel?: number;
   overLevel?: 0 | 1 | 2 | 3;
 }
@@ -326,6 +338,7 @@ export interface GameEngineHandle {
     difficulty?: DifficultyMode,
     debugConfig?: DebugRunConfig,
     revengeMode?: boolean,
+    startTutorial?: boolean,
   ) => void;
   enterEndlessMode: () => void;
   finalizeRunToTitle: () => void;
@@ -351,6 +364,7 @@ interface GameCanvasProps {
     difficulty: DifficultyMode;
   }) => void;
   onTermSolved?: () => void;
+  onTutorialCompleted?: () => void;
   engineRef: React.MutableRefObject<GameEngineHandle | null>;
 }
 
@@ -388,12 +402,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   onHighScoreUpdate,
   onRunEnd,
   onTermSolved,
+  onTutorialCompleted,
   engineRef,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const gameStateRef = useRef<GameState>(gameState);
   const onTermSolvedRef = useRef(onTermSolved);
   onTermSolvedRef.current = onTermSolved;
+  const onTutorialCompletedRef = useRef(onTutorialCompleted);
+  onTutorialCompletedRef.current = onTutorialCompleted;
   const settingsRef = useRef<GameSettings>(settings);
   const highScoreRef = useRef<number>(highScore);
   const previewCourseRef = useRef<CourseId>(previewCourseId);
@@ -445,6 +462,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     shieldScoreProgress: 0,
     shieldScoreRequired: INITIAL_SHIELD_SCORE_REQ,
     postMaxShieldMilestones: 0,
+    over3ScoreProgress: 0,
     overLevel: 0 as 0 | 1 | 2 | 3,
     hiddenEvolutionUnlocked: false,
     combo: 0,
@@ -453,6 +471,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     elapsedTime: 0,
     stageNumber: 1,
     stageHalf: 1 as 1 | 2,
+    isTutorial: false,
+    tutorialStep: 0 as 0 | 1 | 2,
+    tutorialStepTimer: 0,
     itemsEnabled: true,
     isEndless: false,
     endlessLoop: 0,
@@ -467,8 +488,25 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     playerDyingTimer: 0,
     playerExplosionBurstTimer: 0,
     playerHullDestroyed: false,
-    endingPhase: 'none' as 'none' | 'move_left' | 'boost_right',
+    endingPhase: 'none' as 'none' | 'move_left' | 'fly_cruise' | 'boost_right',
     endingTimer: 0,
+    endingElapsed: 0,
+    endingFireworkCooldown: 0,
+    endingTrail: [] as Array<{
+      x: number;
+      y: number;
+      tilt: number;
+      life: number;
+      maxLife: number;
+    }>,
+    endingWingTrail: [] as Array<{
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      life: number;
+      maxLife: number;
+    }>,
     usedQuizIds: new Set<string>(),
     quizAnsweredCorrect: 0,
     quizTotalAnswered: 0,
@@ -544,9 +582,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         difficulty: DifficultyMode = 'normal',
         debugConfig?: DebugRunConfig,
         revengeMode = false,
+        startTutorialArg = false,
       ) => {
         synthAudio.unlock();
         const s = simRef.current;
+        const runTutorial =
+          !debugConfig?.startStage8Ending &&
+          (Boolean(debugConfig?.startTutorial) || Boolean(startTutorialArg));
         s.nextId = 1;
         s.waveCount = 0;
         s.courseId = courseId;
@@ -581,13 +623,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         s.shieldScoreProgress = 0;
         s.shieldScoreRequired = INITIAL_SHIELD_SCORE_REQ;
         s.postMaxShieldMilestones = 0;
+        s.over3ScoreProgress = 0;
         s.overLevel = 0;
         s.hiddenEvolutionUnlocked = false;
         s.combo = 0;
         s.comboTimer = 0;
         s.enemiesDefeated = 0;
         s.elapsedTime = 0;
-        const reqStage = debugConfig?.startStage ?? 1;
+        s.isTutorial = runTutorial;
+        s.tutorialStep = 0;
+        s.tutorialStepTimer = 0;
+        const reqStage = debugConfig?.startStage8Ending
+          ? 8
+          : runTutorial
+            ? 1
+            : (debugConfig?.startStage ?? 1);
         if (reqStage >= 9) {
           s.isEndless = true;
           s.endlessLoop = 1;
@@ -597,25 +647,98 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           s.endlessLoop = 0;
           s.stageNumber = Math.max(1, Math.min(8, reqStage));
         }
-        s.stageHalf = debugConfig?.startAtBoss ? 2 : (debugConfig?.startHalf ?? 1);
+        s.stageHalf = debugConfig?.startStage8Ending
+          ? 2
+          : debugConfig?.startAtBoss
+            ? 2
+            : (debugConfig?.startHalf ?? 1);
         s.itemsEnabled = true;
         s.scoreRecordedForRun = false;
         s.stageTimer = 0;
         s.spawnTimer = 0.7;
         s.itemTimer = 1.4;
-        s.bossSpawnedForStage = Boolean(debugConfig?.startAtBoss);
-        s.bossIntroTimer = debugConfig?.startAtBoss ? 0.9 : 0;
+        s.bossSpawnedForStage = Boolean(
+          debugConfig?.startAtBoss || debugConfig?.startStage8Ending,
+        );
+        s.bossIntroTimer =
+          debugConfig?.startAtBoss && !debugConfig?.startStage8Ending ? 0.9 : 0;
         s.bossDyingTimer = 0;
         s.bossExplosionBurstTimer = 0;
         s.playerDyingTimer = 0;
         s.playerExplosionBurstTimer = 0;
         s.playerHullDestroyed = false;
-        s.endingPhase = 'none';
-        s.endingTimer = 0;
+        s.endingPhase = debugConfig?.startStage8Ending ? 'move_left' : 'none';
+        s.endingTimer = debugConfig?.startStage8Ending ? 0.75 : 0;
+        s.endingElapsed = 0;
+        s.endingFireworkCooldown = 0;
+        s.endingTrail = [];
+        s.endingWingTrail = [];
         s.usedQuizIds.clear();
         s.quizAnsweredCorrect = 0;
         s.quizTotalAnswered = 0;
-        if (debugConfig?.startAtBoss) {
+        s.bullets = [];
+        s.enemyBullets = [];
+        s.enemies = [];
+        s.items = [];
+        s.boss = null;
+        s.pickups = [];
+        s.particles = [];
+        s.floatingTexts = [];
+        if (debugConfig?.startStage8Ending) {
+          s.quizPhase = 'none';
+          s.quizQuestion = null;
+          s.player.x = 180;
+          s.player.y = LOGICAL_H / 2;
+          s.player.prevX = 180;
+          s.player.prevY = LOGICAL_H / 2;
+          s.warningTimer = 0;
+          s.warningText = null;
+        } else if (runTutorial) {
+          s.quizPhase = 'none';
+          s.quizQuestion = null;
+          s.player.x = 200;
+          s.player.y = LOGICAL_H / 2;
+          s.player.prevX = 200;
+          s.player.prevY = LOGICAL_H / 2;
+          s.player.invulnTimer = 1.5;
+          s.warningTimer = 0;
+          s.warningText = null;
+          // チュートリアル Step 0: 移動・射撃練習用のゆっくりしたターゲット機3機 + アイテムポッド
+          const droneTpl = ENEMIES.drone;
+          for (let i = 0; i < 3; i++) {
+            const dy = 230 + i * 130;
+            s.enemies.push({
+              id: s.nextId++,
+              type: 'drone',
+              isRedCarrier: i === 1,
+              x: LOGICAL_W + 70 + i * 90,
+              y: dy,
+              baseY: dy,
+              vx: -droneTpl.speed * 0.62,
+              vy: 0,
+              hp: 7,
+              maxHp: 7,
+              radius: droneTpl.radius,
+              fireTimer: 99,
+              age: i * 0.4,
+              flashTimer: 0,
+            });
+          }
+          s.items.push({
+            id: s.nextId++,
+            x: LOGICAL_W + 170,
+            y: LOGICAL_H / 2,
+            baseY: LOGICAL_H / 2,
+            vx: -96,
+            hp: 10,
+            maxHp: 10,
+            radius: 22,
+            age: 0,
+            flashTimer: 0,
+            chipCount: 4,
+            chipValue: 14,
+          });
+        } else if (debugConfig?.startAtBoss) {
           const bossCourse = COURSES[courseId];
           s.quizPhase = 'none';
           s.quizQuestion = null;
@@ -651,14 +774,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         s.dFieldSparkTimer = 0;
         s.shakeTimer = 0;
         s.shakeIntensity = 0;
-        s.bullets = [];
-        s.enemyBullets = [];
-        s.enemies = [];
-        s.items = [];
-        s.boss = null;
-        s.pickups = [];
-        s.particles = [];
-        s.floatingTexts = [];
 
         const requestedOver =
           debugConfig?.overLevel ??
@@ -723,9 +838,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               | 2
               | 3;
             s.overLevel = clampedOver;
-            s.postMaxShieldMilestones = clampedOver;
+            const targetMilestones = clampedOver >= 3 ? 5 : clampedOver;
+            s.postMaxShieldMilestones = targetMilestones;
+            s.over3ScoreProgress = clampedOver >= 3 ? OVER_III_SCORE_REQ : 0;
             s.hiddenEvolutionUnlocked = clampedOver >= 2;
-            s.shieldScoreRequired = getShieldScoreReqForMilestone(clampedOver);
+            s.shieldScoreRequired = getShieldScoreReqForMilestone(targetMilestones);
           }
         }
 
@@ -750,6 +867,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         s.playerHullDestroyed = false;
         s.endingPhase = 'none';
         s.endingTimer = 0;
+        s.endingElapsed = 0;
+        s.endingFireworkCooldown = 0;
+        s.endingTrail = [];
+        s.endingWingTrail = [];
+        s.isTutorial = false;
         s.quizPhase = 'selecting';
         s.quizQuestion = pickNextQuizQuestion(
           s.usedQuizIds,
@@ -1120,8 +1242,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (delta >= 0) {
         s.score += delta;
 
-        // LV10 MAX到達後はスコア達成ごとに3段階のOVER強化 (I → II → III MAX) とシールド回復を行う
+        // LV10 MAX到達後はスコア達成ごとにシールド回復（回復回数に応じて青天井で必要スコア増加）＆OVER I/II解放、OVER II後は+650,000でOVER III解放
         if (s.level >= MAX_WEAPON_LEVEL) {
+          const wasOver2OrAbove = s.overLevel >= 2;
+          const pat = UPGRADE_PATTERNS[s.patternId];
           s.shieldScoreProgress += delta;
           if (s.shieldScoreProgress >= s.shieldScoreRequired) {
             const recoveredShield = s.player.shield < s.player.maxShield;
@@ -1129,14 +1253,76 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               s.player.shield = Math.min(s.player.maxShield, s.player.shield + 1);
             }
             s.postMaxShieldMilestones += 1;
-            const prevOver = s.overLevel;
-            s.overLevel = Math.min(3, s.postMaxShieldMilestones) as 0 | 1 | 2 | 3;
-            s.hiddenEvolutionUnlocked = s.overLevel >= 2;
             s.shieldScoreProgress = 0;
-            s.shieldScoreRequired = getShieldScoreReqForMilestone(s.postMaxShieldMilestones);
-            const pat = UPGRADE_PATTERNS[s.patternId];
+            s.shieldScoreRequired = getShieldScoreReqForMilestone(
+              s.postMaxShieldMilestones,
+            );
 
-            if (prevOver < 3 && s.overLevel === 3) {
+            const prevOver = s.overLevel;
+            if (prevOver < 2) {
+              s.overLevel = (prevOver + 1) as 0 | 1 | 2 | 3;
+              s.hiddenEvolutionUnlocked = s.overLevel >= 2;
+              synthAudio.playLevelUp();
+              if (s.overLevel === 2) {
+                s.lastUpgradeBanner = `OVER II (II/III): ${pat.name} 隠し武装覚醒!!`;
+                s.upgradeBannerTimer = 3.5;
+                spawnParticles(s.player.x, s.player.y, '#FDE047', 28, 250, true);
+                s.floatingTexts.push({
+                  x: s.player.x,
+                  y: s.player.y - 38,
+                  text: 'OVER II UNLOCKED!!',
+                  color: '#FDE047',
+                  life: 2.0,
+                  big: true,
+                });
+              } else {
+                s.lastUpgradeBanner = `OVER I (I/III): ${pat.name} リミッター解除!`;
+                s.upgradeBannerTimer = 3.2;
+                spawnParticles(s.player.x, s.player.y, '#38BDF8', 24, 230, true);
+                s.floatingTexts.push({
+                  x: s.player.x,
+                  y: s.player.y - 36,
+                  text: 'OVER I UNLOCKED!',
+                  color: '#38BDF8',
+                  life: 1.8,
+                  big: true,
+                });
+              }
+            } else if (recoveredShield) {
+              synthAudio.playShieldRecover();
+              s.lastUpgradeBanner = `SHIELD +1 RECOVERED (NEXT ${s.shieldScoreRequired.toLocaleString()})`;
+              s.upgradeBannerTimer = 3.0;
+              spawnParticles(s.player.x, s.player.y, '#60A5FA', 22, 230, true);
+              s.floatingTexts.push({
+                x: s.player.x,
+                y: s.player.y - 34,
+                text: 'SHIELD +1',
+                color: '#60A5FA',
+                life: 1.6,
+              });
+            } else {
+              synthAudio.playShieldRecover();
+              s.lastUpgradeBanner = `SHIELD CHARGE FULL (NEXT ${s.shieldScoreRequired.toLocaleString()})`;
+              s.upgradeBannerTimer = 2.6;
+              spawnParticles(s.player.x, s.player.y, pat.accent, 18, 210, true);
+              s.floatingTexts.push({
+                x: s.player.x,
+                y: s.player.y - 34,
+                text: 'SHIELD BONUS',
+                color: pat.accent,
+                life: 1.5,
+              });
+            }
+          }
+
+          if (wasOver2OrAbove && s.overLevel === 2) {
+            s.over3ScoreProgress += delta;
+            if (s.over3ScoreProgress >= OVER_III_SCORE_REQ) {
+              s.overLevel = 3;
+              s.hiddenEvolutionUnlocked = true;
+              if (s.player.shield < s.player.maxShield) {
+                s.player.shield = Math.min(s.player.maxShield, s.player.shield + 1);
+              }
               synthAudio.playLevelUp();
               triggerShake(7, 0.25);
               s.lastUpgradeBanner = `OVER MAX (III/III): ${pat.name} 最終強化解放!!`;
@@ -1150,56 +1336,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 color: '#FDE047',
                 life: 2.2,
                 big: true,
-              });
-            } else if (prevOver < 2 && s.overLevel === 2) {
-              synthAudio.playLevelUp();
-              s.lastUpgradeBanner = `OVER II (II/III): ${pat.name} 隠し武装覚醒!!`;
-              s.upgradeBannerTimer = 3.5;
-              spawnParticles(s.player.x, s.player.y, '#FDE047', 28, 250, true);
-              s.floatingTexts.push({
-                x: s.player.x,
-                y: s.player.y - 38,
-                text: 'OVER II UNLOCKED!!',
-                color: '#FDE047',
-                life: 2.0,
-                big: true,
-              });
-            } else if (prevOver < 1 && s.overLevel === 1) {
-              synthAudio.playLevelUp();
-              s.lastUpgradeBanner = `OVER I (I/III): ${pat.name} リミッター解除!`;
-              s.upgradeBannerTimer = 3.2;
-              spawnParticles(s.player.x, s.player.y, '#38BDF8', 24, 230, true);
-              s.floatingTexts.push({
-                x: s.player.x,
-                y: s.player.y - 36,
-                text: 'OVER I UNLOCKED!',
-                color: '#38BDF8',
-                life: 1.8,
-                big: true,
-              });
-            } else if (recoveredShield) {
-              synthAudio.playShieldRecover();
-              s.lastUpgradeBanner = `OVER MAX BONUS: SHIELD +1 (NEXT ${s.shieldScoreRequired.toLocaleString()})`;
-              s.upgradeBannerTimer = 3.0;
-              spawnParticles(s.player.x, s.player.y, '#60A5FA', 22, 230, true);
-              s.floatingTexts.push({
-                x: s.player.x,
-                y: s.player.y - 34,
-                text: 'SHIELD +1',
-                color: '#60A5FA',
-                life: 1.6,
-              });
-            } else {
-              synthAudio.playShieldRecover();
-              s.lastUpgradeBanner = `OVER MAX CHARGE (NEXT ${s.shieldScoreRequired.toLocaleString()})`;
-              s.upgradeBannerTimer = 2.6;
-              spawnParticles(s.player.x, s.player.y, pat.accent, 18, 210, true);
-              s.floatingTexts.push({
-                x: s.player.x,
-                y: s.player.y - 34,
-                text: 'OVER BONUS',
-                color: pat.accent,
-                life: 1.5,
               });
             }
           }
@@ -1374,19 +1510,27 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       if (newLevel < MAX_WEAPON_LEVEL) {
         s.overLevel = 0;
-        s.postMaxShieldMilestones = 0;
+        s.over3ScoreProgress = 0;
         s.hiddenEvolutionUnlocked = false;
-        s.shieldScoreRequired = INITIAL_SHIELD_SCORE_REQ;
+        s.shieldScoreRequired = getShieldScoreReqForMilestone(
+          s.postMaxShieldMilestones,
+        );
         s.shieldScoreProgress = Math.min(
           s.shieldScoreProgress,
-          INITIAL_SHIELD_SCORE_REQ - 1,
+          s.shieldScoreRequired - 1,
         );
       } else if (prevOverLevel > 0) {
         const nextOver = Math.max(0, prevOverLevel - 1) as 0 | 1 | 2 | 3;
         s.overLevel = nextOver;
-        s.postMaxShieldMilestones = nextOver;
         s.hiddenEvolutionUnlocked = nextOver >= 2;
-        s.shieldScoreRequired = getShieldScoreReqForMilestone(nextOver);
+        if (prevOverLevel === 3 && nextOver === 2) {
+          s.over3ScoreProgress = Math.round(OVER_III_SCORE_REQ * 0.8);
+        } else if (nextOver < 2) {
+          s.over3ScoreProgress = 0;
+        }
+        s.shieldScoreRequired = getShieldScoreReqForMilestone(
+          s.postMaxShieldMilestones,
+        );
         s.shieldScoreProgress = Math.min(
           s.shieldScoreProgress,
           s.shieldScoreRequired - 1,
@@ -1443,6 +1587,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               s.player.maxShield,
               s.shieldScoreProgress,
               s.shieldScoreRequired,
+              s.over3ScoreProgress,
             );
       const activeBossQuiz =
         s.boss && s.boss.quizState !== 'none' && s.boss.quizQuestion ? s.boss : null;
@@ -1570,6 +1715,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       triggerShake(8, 0.22);
 
       if (p.shield > 0) {
+        if (s.isTutorial && p.shield <= 1) {
+          p.invulnTimer = 1.4;
+          spawnParticles(p.x, p.y, '#60A5FA', 18, 210, true);
+          s.floatingTexts.push({
+            x: p.x,
+            y: p.y - 26,
+            text: 'TUTORIAL GUARD',
+            color: '#67E8F9',
+            life: 1.0,
+          });
+          return;
+        }
         p.shield -= 1;
         p.invulnTimer = 1.25;
         s.combo = 0;
@@ -2542,49 +2699,206 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         return;
       }
 
-      // 2. Stage 8 ボス撃破後のエンディング飛行フェーズ -> CONGRATULATION!! 遷移
+      // 2. Stage 8 ボス撃破後の約5秒エンディング飛行フェーズ -> CONGRATULATION!! 遷移
       if (s.endingPhase !== 'none') {
         s.elapsedTime += dt;
+        s.endingElapsed += dt;
         s.endingTimer = Math.max(0, s.endingTimer - dt);
         s.laserStreamStrength = 0;
 
+        // トレイル・残像の減衰更新
+        for (let i = s.endingTrail.length - 1; i >= 0; i--) {
+          s.endingTrail[i].life -= dt;
+          if (s.endingTrail[i].life <= 0) s.endingTrail.splice(i, 1);
+        }
+        for (let i = s.endingWingTrail.length - 1; i >= 0; i--) {
+          s.endingWingTrail[i].life -= dt;
+          s.endingWingTrail[i].x1 -= 240 * dt;
+          s.endingWingTrail[i].x2 -= 240 * dt;
+          if (s.endingWingTrail[i].life <= 0) s.endingWingTrail.splice(i, 1);
+        }
+
+        const pushWingTrail = () => {
+          const span = 16;
+          const cosT = Math.cos(p.tilt);
+          const sinT = Math.sin(p.tilt);
+          const lx = -14;
+          const rx1 = p.x + lx * cosT - -span * sinT;
+          const ry1 = p.y + lx * sinT + -span * cosT;
+          const rx2 = p.x + lx * cosT - span * sinT;
+          const ry2 = p.y + lx * sinT + span * cosT;
+          s.endingWingTrail.push({
+            x1: rx1,
+            y1: ry1,
+            x2: rx2,
+            y2: ry2,
+            life: 0.45,
+            maxLife: 0.45,
+          });
+          if (s.endingWingTrail.length > 42) s.endingWingTrail.shift();
+        };
+
         if (s.endingPhase === 'move_left') {
-          s.bgOffset += st.scrollSpeed * 1.15 * dt;
+          s.bgOffset += st.scrollSpeed * 1.9 * dt;
           const prevY = p.y;
-          p.x += (210 - p.x) * Math.min(1, dt * 5.2);
-          p.y += (LOGICAL_H / 2 - p.y) * Math.min(1, dt * 5.2);
+          p.x += (210 - p.x) * Math.min(1, dt * 6.2);
+          p.y += (LOGICAL_H * 0.62 - p.y) * Math.min(1, dt * 6.2);
           const vy = (p.y - prevY) / Math.max(dt, 0.001);
-          p.tilt += (Math.max(-0.25, Math.min(0.25, vy * 0.00075)) - p.tilt) * Math.min(1, dt * 12);
+          p.tilt +=
+            (Math.max(-0.32, Math.min(0.32, vy * 0.0009)) - p.tilt) *
+            Math.min(1, dt * 12);
           p.prevX = p.x;
           p.prevY = p.y;
           if (s.endingTimer === 0) {
-            s.endingPhase = 'boost_right';
-            s.endingTimer = 0.95;
-            synthAudio.playBoost();
-            spawnParticles(p.x - 18, p.y, '#22D3EE', 22, 240, true);
+            s.endingPhase = 'fly_cruise';
+            s.endingTimer = 3.35;
+            s.endingFireworkCooldown = 0.05;
+            spawnParticles(p.x, p.y, '#22D3EE', 24, 260, true);
+            spawnParticles(p.x, p.y, '#FDE047', 16, 190, true);
           }
-        } else {
-          const progress = 1 - s.endingTimer / 0.95;
-          s.bgOffset += st.scrollSpeed * (2.6 + progress * 4.2) * dt;
-          p.tilt += (0 - p.tilt) * Math.min(1, dt * 16);
-          p.x += (420 + progress * 2350) * dt;
+        } else if (s.endingPhase === 'fly_cruise') {
+          s.bgOffset += st.scrollSpeed * 2.85 * dt;
+          const t = 3.35 - s.endingTimer;
+          let targetX = 210;
+          let targetY = LOGICAL_H * 0.62;
+          let desiredTilt = 0;
+          let sampleAfterimage = false;
+
+          if (t < 1.0) {
+            // フェーズA: 左下から中央奥へ急上昇スイープ（2D機動）
+            const u = t / 1.0;
+            const ease = 1 - (1 - u) * (1 - u);
+            targetX = 210 + ease * 320;
+            targetY = 450 - ease * 150;
+            desiredTilt = -0.26 * Math.sin(u * Math.PI);
+          } else if (t < 2.15) {
+            // フェーズB: 2Dのまま華麗なS字ハイスピード・ウェーブ機動
+            const u = (t - 1.0) / 1.15;
+            const prevU = Math.max(0, (t - dt - 1.0) / 1.15);
+            targetX = 530 - Math.sin(u * Math.PI) * 165;
+            targetY = 300 + Math.sin(u * Math.PI * 1.15) * 138;
+            desiredTilt = Math.cos(u * Math.PI * 1.15) * 0.26;
+            sampleAfterimage = Math.floor(t * 24) !== Math.floor((t - dt) * 24);
+            if (prevU < 0.5 && u >= 0.5) {
+              spawnParticles(p.x, p.y, '#FDE047', 22, 240, true);
+              spawnParticles(p.x, p.y, '#22D3EE', 16, 180, true);
+            }
+          } else {
+            // フェーズC: 発進ポジションへ降下しつつハイパーブースター充填
+            const u = Math.min(1, (t - 2.15) / 1.2);
+            const ease = u * u * (3 - 2 * u);
+            targetX = 485 - ease * 225;
+            targetY = 395 + Math.sin(u * Math.PI * 0.55) * 60;
+            desiredTilt = -0.09 * ease;
+            if (Math.random() < dt * 16) {
+              const ang = Math.random() * Math.PI * 2;
+              const dist = 34 + Math.random() * 24;
+              pushParticle({
+                x: p.x + Math.cos(ang) * dist,
+                y: p.y + Math.sin(ang) * dist,
+                vx: -Math.cos(ang) * 140,
+                vy: -Math.sin(ang) * 140,
+                life: 0.24,
+                maxLife: 0.24,
+                size: 3 + Math.random() * 2.5,
+                color: Math.random() < 0.5 ? '#67E8F9' : '#FDE047',
+              });
+            }
+          }
+
+          p.x += (targetX - p.x) * Math.min(1, dt * 7.2);
+          p.y += (targetY - p.y) * Math.min(1, dt * 7.2);
+          p.tilt += (desiredTilt - p.tilt) * Math.min(1, dt * 10);
           p.prevX = p.x;
           p.prevY = p.y;
-          for (let k = 0; k < 2; k++) {
-            pushParticle({
-              x: p.x - 24 - Math.random() * 14,
-              y: p.y + (Math.random() - 0.5) * 10,
-              vx: -480 - Math.random() * 260,
-              vy: (Math.random() - 0.5) * 50,
-              life: 0.25 + Math.random() * 0.16,
-              maxLife: 0.41,
-              size: 3 + Math.random() * 4,
-              color: Math.random() < 0.5 ? '#22D3EE' : '#FFFFFF',
+          pushWingTrail();
+          if (sampleAfterimage) {
+            s.endingTrail.push({
+              x: p.x,
+              y: p.y,
+              tilt: p.tilt,
+              life: 0.34,
+              maxLife: 0.34,
             });
           }
-          if (s.endingTimer === 0 || p.x > LOGICAL_W + 140) {
+
+          // 祝砲スターバースト花火
+          s.endingFireworkCooldown -= dt;
+          if (s.endingFireworkCooldown <= 0) {
+            s.endingFireworkCooldown = 0.32 + Math.random() * 0.16;
+            const palette = ['#FDE047', '#22D3EE', '#F472B6', '#34D399', '#38BDF8'];
+            const fx = 140 + Math.random() * (LOGICAL_W - 280);
+            const fy = 70 + Math.random() * (LOGICAL_H - 190);
+            const col1 = palette[Math.floor(Math.random() * palette.length)];
+            const col2 = palette[Math.floor(Math.random() * palette.length)];
+            spawnParticles(fx, fy, col1, 20, 230, true);
+            spawnParticles(fx, fy, col2, 12, 145, false);
+          }
+
+          pushParticle({
+            x: p.x - 22,
+            y: p.y + (Math.random() - 0.5) * 9,
+            vx: -380 - Math.random() * 160,
+            vy: (Math.random() - 0.5) * 42,
+            life: 0.3,
+            maxLife: 0.3,
+            size: 2.8 + Math.random() * 2.8,
+            color: Math.random() < 0.5 ? '#67E8F9' : '#FDE047',
+          });
+
+          if (s.endingTimer === 0) {
+            s.endingPhase = 'boost_right';
+            s.endingTimer = 0.9;
+            synthAudio.playBoost();
+            triggerShake(7, 0.24);
+            spawnParticles(p.x - 10, p.y, '#22D3EE', 34, 340, true);
+            spawnParticles(p.x - 10, p.y, '#FDE047', 24, 240, true);
+          }
+        } else {
+          const progress = 1 - s.endingTimer / 0.9;
+          s.bgOffset += st.scrollSpeed * (3.6 + progress * 6.4) * dt;
+          p.tilt += (0 - p.tilt) * Math.min(1, dt * 18);
+          if (progress < 0.18) {
+            // 直前の溜め引き動作
+            p.x -= 180 * dt;
+          } else {
+            const dashU = (progress - 0.18) / 0.82;
+            p.x += (620 + dashU * dashU * 3400) * dt;
+            if (Math.floor(progress * 45) !== Math.floor((progress - dt / 0.9) * 45)) {
+              s.endingTrail.push({
+                x: p.x,
+                y: p.y,
+                tilt: p.tilt,
+                life: 0.32,
+                maxLife: 0.32,
+              });
+            }
+          }
+          p.prevX = p.x;
+          p.prevY = p.y;
+          pushWingTrail();
+          for (let k = 0; k < 3; k++) {
+            pushParticle({
+              x: p.x - 24 - Math.random() * 18,
+              y: p.y + (Math.random() - 0.5) * 14,
+              vx: -620 - Math.random() * 340,
+              vy: (Math.random() - 0.5) * 60,
+              life: 0.28 + Math.random() * 0.18,
+              maxLife: 0.46,
+              size: 3.2 + Math.random() * 4.5,
+              color:
+                k === 0
+                  ? '#FFFFFF'
+                  : Math.random() < 0.5
+                    ? '#22D3EE'
+                    : '#FDE047',
+            });
+          }
+          if (s.endingTimer === 0 || p.x > LOGICAL_W + 220) {
             s.endingPhase = 'none';
             s.endingTimer = 0;
+            s.endingTrail = [];
+            s.endingWingTrail = [];
             emitHudNow();
             onStateChange('STAGE_CLEAR');
           }
@@ -3174,7 +3488,129 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      if (!s.boss) {
+      if (s.isTutorial) {
+        s.tutorialStepTimer += dt;
+        if (s.tutorialStep === 0) {
+          const step0Done =
+            (s.tutorialStepTimer >= 2.4 && s.enemies.length === 0 && s.items.length === 0) ||
+            s.tutorialStepTimer >= 6.8;
+          if (step0Done) {
+            s.tutorialStep = 1;
+            s.tutorialStepTimer = 0;
+            // チュートリアル Step 1: チップ回収＆自動進化練習（赤い機体 + アイテムポッド）
+            const droneTpl = ENEMIES.drone;
+            for (let i = 0; i < 4; i++) {
+              const dy = 180 + i * 115;
+              s.enemies.push({
+                id: s.nextId++,
+                type: 'drone',
+                isRedCarrier: i % 2 === 1,
+                x: LOGICAL_W + 60 + i * 72,
+                y: dy,
+                baseY: dy,
+                vx: -droneTpl.speed * 0.65,
+                vy: 0,
+                hp: 7,
+                maxHp: 7,
+                radius: droneTpl.radius,
+                fireTimer: i === 2 ? 1.8 : 99,
+                age: i * 0.35,
+                flashTimer: 0,
+              });
+            }
+            s.items.push({
+              id: s.nextId++,
+              x: LOGICAL_W + 150,
+              y: LOGICAL_H * 0.44,
+              baseY: LOGICAL_H * 0.44,
+              vx: -94,
+              hp: 10,
+              maxHp: 10,
+              radius: 22,
+              age: 0,
+              flashTimer: 0,
+              chipCount: 5,
+              chipValue: 14,
+            });
+          }
+        } else if (s.tutorialStep === 1) {
+          const step1Done =
+            (s.tutorialStepTimer >= 2.8 &&
+              (s.level >= 2 || (s.enemies.length === 0 && s.items.length === 0 && s.pickups.length === 0))) ||
+            s.tutorialStepTimer >= 7.2;
+          if (step1Done) {
+            s.tutorialStep = 2;
+            s.tutorialStepTimer = 0;
+            s.floatingTexts.push({
+              x: LOGICAL_W / 2,
+              y: 230,
+              text: 'QUIZ GATE READY!',
+              color: '#34D399',
+              life: 1.8,
+              big: true,
+            });
+          }
+        } else if (s.tutorialStep === 2) {
+          if (s.tutorialStepTimer >= 4.6) {
+            const pat = UPGRADE_PATTERNS[s.patternId];
+            s.isTutorial = false;
+            s.tutorialStep = 0;
+            s.tutorialStepTimer = 0;
+            s.enemies = [];
+            s.enemyBullets = [];
+            s.items = [];
+            s.pickups = [];
+            s.bullets = [];
+            s.particles = [];
+            s.floatingTexts = [];
+            s.weapons = {normal: 1};
+            s.weaponTimers = {normal: 0};
+            s.upgradeIndex = 0;
+            s.claimedShieldSteps.clear();
+            s.lastUpgradeBanner = null;
+            s.upgradeBannerTimer = 0;
+            s.player.shield = pat.maxShield;
+            s.player.maxShield = pat.maxShield;
+            s.player.speed = 420;
+            s.player.invulnTimer = 0;
+            s.player.damageMult = pat.baseDamageMult ?? 1;
+            s.player.fireRateMult = pat.baseFireRateMult ?? 1;
+            s.player.bulletSizeMult = 1;
+            s.score = 0;
+            s.level = 1;
+            s.xp = 0;
+            s.xpToNext = 40;
+            s.shieldScoreProgress = 0;
+            s.shieldScoreRequired = INITIAL_SHIELD_SCORE_REQ;
+            s.postMaxShieldMilestones = 0;
+            s.over3ScoreProgress = 0;
+            s.overLevel = 0;
+            s.hiddenEvolutionUnlocked = false;
+            s.combo = 0;
+            s.comboTimer = 0;
+            s.enemiesDefeated = 0;
+            s.elapsedTime = 0;
+            s.laserStreamStrength = 0;
+            s.dFieldStrength = 0;
+            s.dFieldSparkTimer = 0;
+            s.stageNumber = 1;
+            s.stageHalf = 1;
+            s.stageTimer = 0;
+            s.itemsEnabled = true;
+            onTutorialCompletedRef.current?.();
+            beginQuizGate();
+            s.floatingTexts.push({
+              x: LOGICAL_W / 2,
+              y: 162,
+              text: 'STAGE 1 START!',
+              color: '#22D3EE',
+              life: 1.5,
+              big: true,
+            });
+            return;
+          }
+        }
+      } else if (!s.boss) {
         if (s.bossIntroTimer > 0) {
           s.bossIntroTimer = Math.max(0, s.bossIntroTimer - dt);
           if (s.bossIntroTimer === 0) {
@@ -3871,8 +4307,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             if (clearedStage8) {
               s.enemies = [];
               s.enemyBullets = [];
+              s.items = [];
               s.endingPhase = 'move_left';
-              s.endingTimer = 0.9;
+              s.endingTimer = 0.75;
+              s.endingElapsed = 0;
+              s.endingFireworkCooldown = 0;
+              s.endingTrail = [];
+              s.endingWingTrail = [];
             } else {
               advanceStage();
             }
@@ -4565,17 +5006,57 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const sx =
           ((star.x - s.bgOffset * (star.speed / 120)) % LOGICAL_W + LOGICAL_W) %
           LOGICAL_W;
-        ctx.fillStyle = `rgba(226, 232, 240, ${star.alpha})`;
+        const isEndingHyper = s.endingPhase === 'boost_right';
+        const isEndingFlight = s.endingPhase === 'fly_cruise';
+        ctx.fillStyle = isEndingHyper
+          ? `rgba(103, 232, 249, ${Math.min(1, star.alpha + 0.3)})`
+          : isEndingFlight
+            ? `rgba(254, 240, 138, ${Math.min(1, star.alpha + 0.2)})`
+            : `rgba(226, 232, 240, ${star.alpha})`;
         if (
+          isEndingHyper ||
           isBossShieldPush ||
           s.quizPhase === 'prepare' ||
           s.quizPhase === 'boost_out' ||
           s.quizPhase === 'boost_in'
         ) {
-          ctx.fillRect(sx, star.y, star.size * 18, Math.max(1.2, star.size * 0.75));
+          ctx.fillRect(
+            sx,
+            star.y,
+            star.size * (isEndingHyper ? 26 : 18),
+            Math.max(1.2, star.size * 0.75),
+          );
+        } else if (isEndingFlight) {
+          ctx.fillRect(sx, star.y, star.size * 6.5, Math.max(1.1, star.size * 0.7));
         } else {
           ctx.fillRect(sx, star.y, star.size, star.size);
         }
+      }
+
+      if (s.endingPhase !== 'none') {
+        // 祝福オーロラ＆スポットライトビーム
+        const auroraAlpha = Math.min(1, s.endingElapsed / 0.8);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < 4; i++) {
+          const beamX = ((i * 360 + s.endingElapsed * (95 + i * 25)) % (LOGICAL_W + 400)) - 200;
+          const grad = ctx.createLinearGradient(beamX, 0, beamX - 180, LOGICAL_H);
+          const col =
+            i % 2 === 0
+              ? `rgba(34, 211, 238, ${0.14 * auroraAlpha})`
+              : `rgba(253, 224, 71, ${0.12 * auroraAlpha})`;
+          grad.addColorStop(0, col);
+          grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.moveTo(beamX, 0);
+          ctx.lineTo(beamX + 120, 0);
+          ctx.lineTo(beamX - 160, LOGICAL_H);
+          ctx.lineTo(beamX - 280, LOGICAL_H);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
       }
 
       ctx.fillStyle = cachedHorizonGrad;
@@ -6225,6 +6706,58 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.restore();
       }
 
+      // Ending Wingtip Contrails & Afterimages
+      if (s.endingPhase !== 'none') {
+        if (s.endingWingTrail.length >= 2) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.lineCap = 'round';
+          for (let i = 1; i < s.endingWingTrail.length; i++) {
+            const a = s.endingWingTrail[i - 1];
+            const b = s.endingWingTrail[i];
+            const ratio = Math.max(0, b.life / b.maxLife);
+            ctx.globalAlpha = ratio * 0.62;
+            ctx.strokeStyle = i % 2 === 0 ? '#67E8F9' : '#FDE047';
+            ctx.lineWidth = 2.6 * ratio + 0.8;
+            ctx.beginPath();
+            ctx.moveTo(a.x1, a.y1);
+            ctx.lineTo(b.x1, b.y1);
+            ctx.moveTo(a.x2, a.y2);
+            ctx.lineTo(b.x2, b.y2);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+        if (s.endingTrail.length > 0) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          for (const tr of s.endingTrail) {
+            const alpha = Math.max(0, tr.life / tr.maxLife) * 0.44;
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            ctx.translate(tr.x, tr.y);
+            ctx.rotate(tr.tilt);
+            ctx.fillStyle = '#22D3EE';
+            ctx.strokeStyle = '#FDE047';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(28, 0);
+            ctx.lineTo(-10, -16);
+            ctx.lineTo(-22, -13);
+            ctx.lineTo(-14, -4);
+            ctx.lineTo(-20, 0);
+            ctx.lineTo(-14, 4);
+            ctx.lineTo(-22, 13);
+            ctx.lineTo(-10, 16);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+          }
+          ctx.restore();
+        }
+      }
+
       // Player Ship: ARROW-01 (with progressive Over I -> II -> III visual transformations)
       const blinkHide =
         s.playerHullDestroyed ||
@@ -6416,6 +6949,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.lineTo(-18, 4.5);
           ctx.closePath();
           ctx.fill();
+        }
+
+        if (
+          s.endingPhase === 'boost_right' ||
+          (s.endingPhase === 'fly_cruise' && 3.35 - s.endingTimer >= 2.15)
+        ) {
+          // 音速突破マッハコーン＆ゴールド祝賀フレア
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = s.endingPhase === 'boost_right' ? 0.85 : 0.45;
+          ctx.strokeStyle = s.endingPhase === 'boost_right' ? '#67E8F9' : '#FDE047';
+          ctx.lineWidth = s.endingPhase === 'boost_right' ? 3 : 2;
+          ctx.beginPath();
+          ctx.moveTo(-26, -34);
+          ctx.quadraticCurveTo(36, 0, -26, 34);
+          ctx.stroke();
+          ctx.restore();
         }
 
         const dyingFlash =
@@ -7006,6 +7556,168 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.restore();
       }
 
+      if (s.isTutorial && gameStateRef.current === 'PLAYING') {
+        const tutTitles = [
+          'TUTORIAL 1/3 · 基本操作（移動とショット）',
+          'TUTORIAL 2/3 · 経験値チップで自動パワーアップ',
+          'TUTORIAL 3/3 · 4択クイズゲートへ突入！',
+        ];
+        const tutLine1 = [
+          'PC: WASD / 矢印キー（マウスドラッグも可） · Spaceで射撃（初期設定はオートショットON）',
+          '緑のITEM PODや赤い敵を撃破して、経験値チップを回収しよう！',
+          'まもなく「STAGE 1 前半」の4択クイズゲートが開きます。正解ゲートへ機体を移動しよう！',
+        ];
+        const tutLine2 = [
+          'スマホ: 画面をドラッグして移動 · タップで連射（敵やアイテムを撃ってみよう）',
+          '一定経験値でレベルアップ＆自動武装強化！ シールドが残っていれば被弾を防げます。',
+          '正解で +1000点 & アイテム出現 / 不正解・時間切れは -1000点 & 敵弾が貫通弾になります。',
+        ];
+        const stepIdx = s.tutorialStep;
+        const boxW = 860;
+        const boxH = 104;
+        const boxX = (LOGICAL_W - boxW) / 2;
+        const boxY = 74;
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(7, 11, 20, 0.9)';
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(boxX, boxY, boxW, boxH, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.font = '800 14px "JetBrains Mono", monospace';
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#22D3EE';
+        ctx.fillText(tutTitles[stepIdx], boxX + 18, boxY + 26);
+
+        // ステップ表示ドット
+        for (let k = 0; k < 3; k++) {
+          ctx.fillStyle = k === stepIdx ? '#34D399' : k < stepIdx ? '#22D3EE' : '#334155';
+          ctx.beginPath();
+          ctx.arc(boxX + boxW - 56 + k * 18, boxY + 21, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.font = '700 15px "Plus Jakarta Sans", sans-serif';
+        ctx.fillStyle = '#F8FAFC';
+        ctx.fillText(tutLine1[stepIdx], boxX + 18, boxY + 56);
+
+        ctx.font = '600 14px "Plus Jakarta Sans", sans-serif';
+        ctx.fillStyle = '#CBD5E1';
+        ctx.fillText(tutLine2[stepIdx], boxX + 18, boxY + 82);
+        ctx.restore();
+      }
+
+      if (s.endingPhase !== 'none') {
+        const fadeIn = Math.min(1, Math.max(0, (s.endingElapsed - 0.18) / 0.42));
+        const fadeOut =
+          s.endingPhase === 'boost_right'
+            ? Math.max(0.28, s.endingTimer / 0.9)
+            : 1;
+        const alpha = fadeIn * fadeOut;
+        if (alpha > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          const cardW = 730;
+          const cardH = 172;
+          const popScale = 0.9 + 0.1 * Math.min(1, s.endingElapsed / 0.45);
+          ctx.translate(LOGICAL_W / 2, 162);
+          ctx.scale(popScale, popScale);
+          const cardX = -cardW / 2;
+          const cardY = -cardH / 2;
+
+          // 背面の祝賀オーラグロー
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const halo = ctx.createRadialGradient(0, 0, 20, 0, 0, 420);
+          halo.addColorStop(0, 'rgba(253, 224, 71, 0.22)');
+          halo.addColorStop(0.45, 'rgba(34, 211, 238, 0.14)');
+          halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = halo;
+          ctx.fillRect(-420, -140, 840, 280);
+          ctx.restore();
+
+          ctx.fillStyle = 'rgba(7, 11, 20, 0.84)';
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.86)';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.roundRect(cardX, cardY, cardW, cardH, 16);
+          ctx.fill();
+          ctx.stroke();
+
+          // 内側ゴールドライン＆斜めシマー光沢
+          ctx.save();
+          ctx.beginPath();
+          ctx.roundRect(cardX + 5, cardY + 5, cardW - 10, cardH - 10, 12);
+          ctx.clip();
+          ctx.strokeStyle = 'rgba(253, 224, 71, 0.42)';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          const sweepX = ((s.endingElapsed * 420) % (cardW + 320)) - cardW / 2 - 160;
+          const shimmer = ctx.createLinearGradient(sweepX, cardY, sweepX + 120, cardY + cardH);
+          shimmer.addColorStop(0, 'rgba(255, 255, 255, 0)');
+          shimmer.addColorStop(0.5, 'rgba(255, 255, 255, 0.14)');
+          shimmer.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          ctx.fillStyle = shimmer;
+          ctx.fillRect(cardX, cardY, cardW, cardH);
+          ctx.restore();
+
+          // 四隅のサイバーブラケット
+          ctx.strokeStyle = '#FDE047';
+          ctx.lineWidth = 3;
+          const bLen = 18;
+          for (const [cx, cy, sx, sy] of [
+            [cardX - 2, cardY - 2, 1, 1],
+            [cardX + cardW + 2, cardY - 2, -1, 1],
+            [cardX - 2, cardY + cardH + 2, 1, -1],
+            [cardX + cardW + 2, cardY + cardH + 2, -1, -1],
+          ] as const) {
+            ctx.beginPath();
+            ctx.moveTo(cx, cy + sy * bLen);
+            ctx.lineTo(cx, cy);
+            ctx.lineTo(cx + sx * bLen, cy);
+            ctx.stroke();
+          }
+
+          ctx.textAlign = 'center';
+          ctx.font = '800 14px "JetBrains Mono", monospace';
+          ctx.fillStyle = '#FDE047';
+          ctx.fillText('★  MISSION COMPLETE  ·  STAGE 8 ALL CLEAR  ★', 0, cardY + 34);
+
+          const titleGrad = ctx.createLinearGradient(-220, cardY + 52, 220, cardY + 104);
+          titleGrad.addColorStop(0, '#67E8F9');
+          titleGrad.addColorStop(0.5, '#FFFFFF');
+          titleGrad.addColorStop(1, '#FEF08A');
+          ctx.font = '900 52px "Space Grotesk", "Plus Jakarta Sans", sans-serif';
+          ctx.strokeStyle = 'rgba(34, 211, 238, 0.55)';
+          ctx.lineWidth = 6;
+          ctx.strokeText('CONGRATULATION!!', 0, cardY + 98);
+          ctx.fillStyle = titleGrad;
+          ctx.fillText('CONGRATULATION!!', 0, cardY + 98);
+
+          ctx.font = '700 15px "JetBrains Mono", monospace';
+          ctx.fillStyle = '#67E8F9';
+          ctx.fillText(
+            `${st.name} 制圧完了   //   SCORE ${s.score.toLocaleString()}   //   ${s.enemiesDefeated} KILLS`,
+            0,
+            cardY + 132,
+          );
+
+          ctx.font = '700 12px "JetBrains Mono", monospace';
+          ctx.fillStyle = s.endingPhase === 'boost_right' ? '#FEF08A' : '#94A3B8';
+          ctx.fillText(
+            s.endingPhase === 'boost_right'
+              ? '>>> HYPER JUMP IGNITED · ENTERING NEXT SECTOR >>>'
+              : 'ARROW-01 VICTORY FLIGHT IN PROGRESS',
+            0,
+            cardY + 156,
+          );
+          ctx.restore();
+        }
+      }
+
       ctx.textAlign = 'center';
       ctx.lineJoin = 'round';
       for (const ft of s.floatingTexts) {
@@ -7063,6 +7775,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 s.player.maxShield,
                 s.shieldScoreProgress,
                 s.shieldScoreRequired,
+                s.over3ScoreProgress,
               );
 
         const activeBossQuiz =
@@ -7097,6 +7810,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           difficulty: s.difficulty,
           stageNumber: s.stageNumber,
           stageHalf: s.stageHalf,
+          isTutorial: s.isTutorial,
           itemsEnabled: s.itemsEnabled,
           isEndless: s.isEndless,
           endlessLoop: s.endlessLoop,

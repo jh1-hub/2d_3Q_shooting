@@ -24,12 +24,14 @@ import {COURSES, UPGRADE_PATTERNS, WEAPONS} from '../game/data';
 import {GameCanvas, GameEngineHandle} from '../game/GameCanvas';
 import {
   getPatternUnlockStatus,
+  isHardModeUnlocked,
   isPatternUnlocked,
   PlayerProgress,
   readProgress,
   recordEndlessEntry,
   recordPlayRun,
   recordStage8Clear,
+  recordTutorialCompleted,
 } from '../game/progress';
 import {TOTAL_QUIZ_TERM_COUNT} from '../game/quizData';
 import {
@@ -152,6 +154,7 @@ export const GameView: React.FC = () => {
   const [selectedCourse, setSelectedCourse] = useState<CourseId>('orbital');
   const [selectedDifficulty, setSelectedDifficulty] =
     useState<DifficultyMode>('normal');
+  const [newlyUnlockedHard, setNewlyUnlockedHard] = useState(false);
   const [revengeMode, setRevengeMode] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [highScoresOpen, setHighScoresOpen] = useState(false);
@@ -407,16 +410,41 @@ export const GameView: React.FC = () => {
     }
   }, [gameState]);
 
+  const hardUnlocked = isHardModeUnlocked(progress);
+
+  useEffect(() => {
+    if (!hardUnlocked && selectedDifficulty !== 'normal') {
+      setSelectedDifficulty('normal');
+    }
+  }, [hardUnlocked, selectedDifficulty]);
+
+  useEffect(() => {
+    if (!isPatternUnlocked(selectedPattern, progress)) {
+      setSelectedPattern('missile_guard');
+    }
+  }, [selectedPattern, progress]);
+
   useEffect(() => {
     if (gameState === 'STAGE_CLEAR') {
-      setProgress(recordStage8Clear());
+      const prev = readProgress();
+      const wasUnlocked = isHardModeUnlocked(prev);
+      const next = recordStage8Clear();
+      setProgress(next);
+      if (!wasUnlocked && isHardModeUnlocked(next)) {
+        setNewlyUnlockedHard(true);
+      }
     } else if (gameState === 'TITLE_MENU') {
       setProgress(readProgress());
+      setNewlyUnlockedHard(false);
     }
   }, [gameState]);
 
   const handleTermSolved = useCallback(() => {
     setProgress(readProgress());
+  }, []);
+
+  const handleTutorialCompleted = useCallback(() => {
+    setProgress(recordTutorialCompleted());
   }, []);
 
   useEffect(() => {
@@ -470,6 +498,13 @@ export const GameView: React.FC = () => {
       });
       setCourseScores(updated);
       setHighScore(getGlobalTopScore(updated));
+      if (result.stageNumber > 8 || result.endlessLoop > 0) {
+        recordStage8Clear();
+      }
+      if (result.endlessLoop > 0) {
+        recordEndlessEntry();
+      }
+      recordTutorialCompleted();
       setProgress(recordPlayRun());
     },
     [],
@@ -549,16 +584,26 @@ export const GameView: React.FC = () => {
     if (effectivePattern !== selectedPattern) {
       setSelectedPattern(effectivePattern);
     }
+    const effectiveDifficulty: DifficultyMode = hardUnlocked
+      ? selectedDifficulty
+      : 'normal';
+    if (effectiveDifficulty !== selectedDifficulty) {
+      setSelectedDifficulty(effectiveDifficulty);
+    }
+    setNewlyUnlockedHard(false);
     bgmManager.restartGameTrack();
+    const shouldStartTutorial = !progress.tutorialCompleted;
     engineRef.current?.startNewRun(
       effectivePattern,
       selectedCourse,
-      selectedDifficulty,
+      effectiveDifficulty,
       undefined,
       revengeMode,
+      shouldStartTutorial,
     );
   }, [
     enterImmersiveFullscreen,
+    hardUnlocked,
     progress,
     revengeMode,
     selectedCourse,
@@ -711,7 +756,9 @@ export const GameView: React.FC = () => {
             {hud.difficulty === 'hard' && (
               <span className="font-bold text-rose-400">HARD</span>
             )}
-            {hud.isEndless ? (
+            {hud.isTutorial ? (
+              <span className="font-semibold text-cyan-300">TUTORIAL</span>
+            ) : hud.isEndless ? (
               <span className="font-semibold text-rose-300">
                 ENDLESS · L{hud.endlessLoop} · {hud.stageHalf === 1 ? '前半' : '後半'}
               </span>
@@ -720,7 +767,7 @@ export const GameView: React.FC = () => {
                 STAGE {hud.stageNumber} · {hud.stageHalf === 1 ? '前半' : '後半'}
               </span>
             )}
-            {!hud.quizActive && (
+            {!hud.quizActive && !hud.isTutorial && (
               <span
                 className={
                   hud.itemsEnabled ? 'text-emerald-400' : 'text-rose-400'
@@ -1205,6 +1252,7 @@ export const GameView: React.FC = () => {
           onHighScoreUpdate={setHighScore}
           onRunEnd={handleRunEnd}
           onTermSolved={handleTermSolved}
+          onTutorialCompleted={handleTutorialCompleted}
           engineRef={engineRef}
         />
 
@@ -1370,9 +1418,11 @@ export const GameView: React.FC = () => {
                 />
               </div>
               <span className="text-slate-200 tabular-nums whitespace-nowrap">
-                {hud.isEndless
-                  ? `ENDLESS L${hud.endlessLoop} · ${hud.stageHalf === 1 ? '前半' : '後半'}`
-                  : `STAGE ${hud.stageNumber} · ${hud.stageHalf === 1 ? '前半' : '後半'}`}
+                {hud.isTutorial
+                  ? 'TUTORIAL'
+                  : hud.isEndless
+                    ? `ENDLESS L${hud.endlessLoop} · ${hud.stageHalf === 1 ? '前半' : '後半'}`
+                    : `STAGE ${hud.stageNumber} · ${hud.stageHalf === 1 ? '前半' : '後半'}`}
               </span>
             </div>
           )}
@@ -1422,9 +1472,11 @@ export const GameView: React.FC = () => {
             />
           </div>
           <span className="text-slate-200 tabular-nums whitespace-nowrap">
-            {hud.isEndless
-              ? `ENDLESS L${hud.endlessLoop} · ${hud.stageHalf === 1 ? '前半' : '後半'}`
-              : `STAGE ${hud.stageNumber} · ${hud.stageHalf === 1 ? '前半' : '後半'}`}
+            {hud.isTutorial
+              ? 'TUTORIAL'
+              : hud.isEndless
+                ? `ENDLESS L${hud.endlessLoop} · ${hud.stageHalf === 1 ? '前半' : '後半'}`
+                : `STAGE ${hud.stageNumber} · ${hud.stageHalf === 1 ? '前半' : '後半'}`}
           </span>
         </div>
       )}
@@ -1772,30 +1824,36 @@ export const GameView: React.FC = () => {
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800">
               <div className="flex flex-wrap items-center gap-3">
-                <div className="inline-flex items-center p-1 rounded-lg bg-slate-950/90 border border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedDifficulty('normal')}
-                    className={`px-3 py-1.5 text-xs font-mono font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      selectedDifficulty === 'normal'
-                        ? 'bg-cyan-400 text-slate-950'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
+                {hardUnlocked ? (
+                  <div className="inline-flex items-center p-1 rounded-lg bg-slate-950/90 border border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDifficulty('normal')}
+                      className={`px-3 py-1.5 text-xs font-mono font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        selectedDifficulty === 'normal'
+                          ? 'bg-cyan-400 text-slate-950'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      NORMAL
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDifficulty('hard')}
+                      className={`px-3 py-1.5 text-xs font-mono font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        selectedDifficulty === 'hard'
+                          ? 'bg-rose-500 text-white'
+                          : 'text-slate-400 hover:text-rose-300'
+                      }`}
+                    >
+                      HARD
+                    </button>
+                  </div>
+                ) : (
+                  <div className="inline-flex items-center px-3 py-2 rounded-lg bg-slate-950/90 border border-slate-800 text-xs font-mono font-bold text-cyan-300 whitespace-nowrap shrink-0">
                     NORMAL
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedDifficulty('hard')}
-                    className={`px-3 py-1.5 text-xs font-mono font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      selectedDifficulty === 'hard'
-                        ? 'bg-rose-500 text-white'
-                        : 'text-slate-400 hover:text-rose-300'
-                    }`}
-                  >
-                    HARD
-                  </button>
-                </div>
+                  </div>
+                )}
 
                 <button
                   type="button"
@@ -1817,7 +1875,7 @@ export const GameView: React.FC = () => {
                   </span>
                 )}
 
-                {selectedDifficulty === 'hard' && (
+                {hardUnlocked && selectedDifficulty === 'hard' && (
                   <span className="text-[11px] font-mono text-rose-300">
                     常時貫通弾 · SCORE x1.5
                   </span>
@@ -1901,23 +1959,34 @@ export const GameView: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => engineRef.current?.finalizeRunToTitle()}
-                className="px-5 py-2.5 text-sm font-mono font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                TITLE
-              </button>
+            {newlyUnlockedHard && (
+              <div className="rounded-lg border border-rose-400/60 bg-rose-950/40 px-3.5 py-2.5 text-center">
+                <div className="text-[11px] font-mono font-bold tracking-wider text-rose-300">
+                  SECRET UNLOCKED
+                </div>
+                <div className="text-xs text-rose-100 mt-0.5">
+                  タイトル画面で隠し難易度「HARD」が解放されました
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => {
                   setProgress(recordEndlessEntry());
                   engineRef.current?.enterEndlessMode();
                 }}
-                className="px-6 py-2.5 text-sm font-mono font-bold bg-rose-500 hover:bg-rose-400 text-white rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="w-full py-3.5 px-6 text-base font-mono font-extrabold tracking-wider bg-rose-500 hover:bg-rose-400 text-white rounded-xl shadow-[0_0_24px_rgba(244,63,94,0.35)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 ENDLESS MODE
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.finalizeRunToTitle()}
+                className="px-4 py-1.5 text-xs font-mono font-semibold bg-slate-800/90 hover:bg-slate-700 text-slate-300 border border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                タイトル画面に戻る
               </button>
             </div>
           </div>
@@ -2237,7 +2306,7 @@ export const GameView: React.FC = () => {
                     {
                       id: 'upgrade',
                       title: '武装レベルアップ・Lv10上限と3段階Over進化',
-                      body: '経験値チップで自動進化します（最大Lv10）。Lv10到達後はスコア達成ごとにシールド回復とともにOVER I → OVER II → OVER IIIの3段階で機体と武装が強化され、OVER IIIでは各機体固有の最終演出とオプション連携（TYPE-Dは極太収束レーザー）が解放されます（クイズ誤答によるパワーダウンで1段階戻りますが、スコア達成で再取得できます）。',
+                      body: '経験値チップで自動進化します（最大Lv10）。Lv10到達後はスコア達成ごとにシールド回復（回復回数が増えるほど必要スコアが大きく上昇）とともにOVER I → OVER IIが解放され、OVER II到達後にさらに高スコア（+650,000）を達成するとOVER IIIで各機体固有の最終演出とオプション連携（TYPE-Dは極太収束レーザー）が解放されます（クイズ誤答によるパワーダウンで1段階戻りますが、スコア達成で再取得できます）。',
                     },
                     {
                       id: 'gate_quiz',
@@ -2247,12 +2316,18 @@ export const GameView: React.FC = () => {
                     {
                       id: 'boss_quiz',
                       title: 'ボス戦「（」型シールドクイズ・Laser攻撃',
-                      body: 'ボスが横断シールドを展開すると4択問題が出題されます（制限時間60秒・最低3回出題）。前方Normalショットの継続射撃でターゲットを破壊でき（別の選択肢へ照準を移すと耐久は回復）、正解するとシールドを粉砕して次のフェーズまで再出題されず攻撃が通ります。不正解・時間切れの場合は-1000点・シールド維持（本体攻撃無効＆ボス弾100%貫通、連続ミスで攻撃激化）となりますが、約15秒耐えるか攻撃を1発受ける（シールド含む）と次の問題へ再挑戦できます。なおボスのLaser攻撃はNORMALではPHASE 3/3のみ、HARDではPHASE 1から発動します。',
+                      body: hardUnlocked
+                        ? 'ボスが横断シールドを展開すると4択問題が出題されます（制限時間60秒・最低3回出題）。前方Normalショットの継続射撃でターゲットを破壊でき（別の選択肢へ照準を移すと耐久は回復）、正解するとシールドを粉砕して次のフェーズまで再出題されず攻撃が通ります。不正解・時間切れの場合は-1000点・シールド維持（本体攻撃無効＆ボス弾100%貫通、連続ミスで攻撃激化）となりますが、約15秒耐えるか攻撃を1発受ける（シールド含む）と次の問題へ再挑戦できます。なおボスのLaser攻撃はNORMALではPHASE 3/3のみ、HARDではPHASE 1から発動します。'
+                        : 'ボスが横断シールドを展開すると4択問題が出題されます（制限時間60秒・最低3回出題）。前方Normalショットの継続射撃でターゲットを破壊でき（別の選択肢へ照準を移すと耐久は回復）、正解するとシールドを粉砕して次のフェーズまで再出題されず攻撃が通ります。不正解・時間切れの場合は-1000点・シールド維持（本体攻撃無効＆ボス弾100%貫通、連続ミスで攻撃激化）となりますが、約15秒耐えるか攻撃を1発受ける（シールド含む）と次の問題へ再挑戦できます。なおボスのLaser攻撃はPHASE 3/3で発動します。',
                     },
                     {
                       id: 'difficulty',
-                      title: 'NORMAL / HARD 難易度とエンドレスモード',
-                      body: 'トップ画面でNORMALとHARDを切り替えられます。HARDでは常時敵の攻撃が貫通弾となり、獲得スコアが1.5倍になります（敵の耐久力や攻撃パターンも強化されます）。STAGE 8クリア後はエンドレスモードへ突入でき、通常モードのボス正解時でも最初のボスPhase1の1%からフェーズ・ボス戦ごとに1%ずつ貫通弾率が上昇します。',
+                      title: hardUnlocked
+                        ? 'NORMAL / HARD 難易度とエンドレスモード'
+                        : 'エンドレスモードと隠し難易度',
+                      body: hardUnlocked
+                        ? 'トップ画面でNORMALとHARDを切り替えられます。HARDでは常時敵の攻撃が貫通弾となり、獲得スコアが1.5倍になります（敵の耐久力や攻撃パターンも強化されます）。STAGE 8クリア後はエンドレスモードへ突入でき、通常モードのボス正解時でも最初のボスPhase1の1%からフェーズ・ボス戦ごとに1%ずつ貫通弾率が上昇します。'
+                        : 'STAGE 8クリア後はエンドレスモードへ突入でき、通常モードのボス正解時でも最初のボスPhase1の1%からフェーズ・ボス戦ごとに1%ずつ貫通弾率が上昇します。また、一度STAGE 8をクリア（エンドレス到達）すると隠し難易度が解放されます。',
                     },
                   ].map((rule) => {
                     const isOpen = Boolean(expandedRuleIds[rule.id]);
