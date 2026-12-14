@@ -115,6 +115,19 @@ export interface GameSettings {
   sfxVolume: number;
   touchSensitivity: number;
   screenShake: boolean;
+  transparentBullets: boolean;
+}
+
+export interface MissedQuizRecord {
+  termId: number;
+  category: string;
+  question: string;
+  correctLabel: string;
+  correctChoiceText: string;
+  selectedLabel: string | null;
+  selectedChoiceText: string | null;
+  timedOut: boolean;
+  source: 'gate' | 'boss';
 }
 
 export interface HudSnapshot {
@@ -166,6 +179,7 @@ export interface HudSnapshot {
   quizCorrectChoiceText: string;
   quizAnsweredCorrectlyCount: number;
   quizTotalAnsweredCount: number;
+  missedQuestions: MissedQuizRecord[];
 }
 
 export interface CourseScoreEntry {

@@ -11,6 +11,7 @@ import {
   GameSettings,
   GameState,
   HudSnapshot,
+  MissedQuizRecord,
   UpgradePatternId,
   UpgradeStep,
   WeaponId,
@@ -367,6 +368,7 @@ interface GameCanvasProps {
   }) => void;
   onTermSolved?: () => void;
   onTutorialCompleted?: () => void;
+  onStageCleared?: (stageNumber: number) => void;
   engineRef: React.MutableRefObject<GameEngineHandle | null>;
 }
 
@@ -405,6 +407,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   onRunEnd,
   onTermSolved,
   onTutorialCompleted,
+  onStageCleared,
   engineRef,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -413,6 +416,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   onTermSolvedRef.current = onTermSolved;
   const onTutorialCompletedRef = useRef(onTutorialCompleted);
   onTutorialCompletedRef.current = onTutorialCompleted;
+  const onStageClearedRef = useRef(onStageCleared);
+  onStageClearedRef.current = onStageCleared;
   const settingsRef = useRef<GameSettings>(settings);
   const highScoreRef = useRef<number>(highScore);
   const previewCourseRef = useRef<CourseId>(previewCourseId);
@@ -438,7 +443,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     revengeMode: false,
     patternId: 'missile_guard' as UpgradePatternId,
     upgradeIndex: 0,
-    claimedShieldSteps: new Set<number>(),
     lastUpgradeBanner: null as string | null,
     upgradeBannerTimer: 0,
     player: {
@@ -512,6 +516,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     usedQuizIds: new Set<string>(),
     quizAnsweredCorrect: 0,
     quizTotalAnswered: 0,
+    missedQuestions: [] as MissedQuizRecord[],
     quizPhase: 'none' as
       | 'none'
       | 'prepare'
@@ -598,7 +603,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         s.revengeMode = revengeMode;
         s.patternId = patternId;
         s.upgradeIndex = 0;
-        s.claimedShieldSteps.clear();
         s.lastUpgradeBanner = null;
         s.upgradeBannerTimer = 0;
         const pat = UPGRADE_PATTERNS[patternId];
@@ -678,6 +682,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         s.usedQuizIds.clear();
         s.quizAnsweredCorrect = 0;
         s.quizTotalAnswered = 0;
+        s.missedQuestions = [];
         s.bullets = [];
         s.enemyBullets = [];
         s.enemies = [];
@@ -1376,12 +1381,41 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       return gained;
     };
 
+    const recordMissedQuestion = (
+      q: QuizQuestion,
+      selectedIdx: number | null,
+      timedOut: boolean,
+      source: 'gate' | 'boss',
+    ) => {
+      const s = simRef.current;
+      const entry: MissedQuizRecord = {
+        termId: q.termId,
+        category: q.category,
+        question: q.question,
+        correctLabel: GATE_LABELS[q.correctIndex] ?? 'A',
+        correctChoiceText: q.choices[q.correctIndex] ?? '',
+        selectedLabel:
+          selectedIdx !== null ? (GATE_LABELS[selectedIdx] ?? null) : null,
+        selectedChoiceText:
+          selectedIdx !== null ? (q.choices[selectedIdx] ?? null) : null,
+        timedOut,
+        source,
+      };
+      const existingIdx = s.missedQuestions.findIndex(
+        (item) => item.termId === q.termId,
+      );
+      if (existingIdx >= 0) {
+        s.missedQuestions[existingIdx] = entry;
+      } else {
+        s.missedQuestions.push(entry);
+      }
+    };
+
     const applyUpgradeEffect = (
       kind: UpgradeStep['kind'],
       value: number,
       weaponId?: WeaponId,
-      shieldSlotKey?: number,
-    ) => {
+    ): {recoveredShield: boolean; scoreBonus: number} => {
       const s = simRef.current;
       if (kind === 'weapon_unlock' && weaponId) {
         const cur = s.weapons[weaponId] ?? 0;
@@ -1397,20 +1431,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       } else if (kind === 'bullet_size') {
         s.player.bulletSizeMult += value;
       } else if (kind === 'shield') {
-        const alreadyClaimed =
-          shieldSlotKey !== undefined &&
-          s.claimedShieldSteps.has(shieldSlotKey);
-        if (!alreadyClaimed && s.player.shield < s.player.maxShield) {
+        if (s.player.shield < s.player.maxShield) {
           s.player.shield += 1;
-          if (shieldSlotKey !== undefined) {
-            s.claimedShieldSteps.add(shieldSlotKey);
-          }
-        } else {
-          addScore(400);
+          synthAudio.playShieldRecover();
+          return {recoveredShield: true, scoreBonus: 0};
         }
+        const bonus = addScore(1200);
+        synthAudio.playShieldRecover();
+        return {recoveredShield: false, scoreBonus: bonus};
       } else if (kind === 'move_speed') {
         s.player.speed = Math.round(s.player.speed * (1 + value));
       }
+      return {recoveredShield: false, scoreBonus: 0};
     };
 
     const applyAutoUpgradeStep = () => {
@@ -1421,24 +1453,45 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const step = pattern.steps[stepIdx];
       s.upgradeIndex += 1;
 
-      applyUpgradeEffect(step.kind, step.value, step.weaponId, stepIdx * 2);
-      if (step.extra) {
-        applyUpgradeEffect(
-          step.extra.kind,
-          step.extra.value,
-          step.extra.weaponId,
-          stepIdx * 2 + 1,
-        );
-      }
+      const primaryOutcome = applyUpgradeEffect(
+        step.kind,
+        step.value,
+        step.weaponId,
+      );
+      const extraOutcome = step.extra
+        ? applyUpgradeEffect(
+            step.extra.kind,
+            step.extra.value,
+            step.extra.weaponId,
+          )
+        : {recoveredShield: false, scoreBonus: 0};
 
-      s.lastUpgradeBanner = `POWER UP: ${step.label}`;
+      const totalShieldBonus =
+        primaryOutcome.scoreBonus + extraOutcome.scoreBonus;
+      const isPureShieldScoreBonus =
+        step.kind === 'shield' &&
+        !step.extra &&
+        totalShieldBonus > 0 &&
+        !primaryOutcome.recoveredShield;
+
+      const bannerText = isPureShieldScoreBonus
+        ? `POWER UP: SHIELD FULL → BONUS +${totalShieldBonus.toLocaleString()}`
+        : totalShieldBonus > 0
+          ? `POWER UP: ${step.label} (SHIELD BONUS +${totalShieldBonus.toLocaleString()})`
+          : `POWER UP: ${step.label}`;
+      const floatText = isPureShieldScoreBonus
+        ? `SHIELD FULL +${totalShieldBonus}`
+        : step.label;
+      const floatColor = isPureShieldScoreBonus ? '#FDE047' : pattern.accent;
+
+      s.lastUpgradeBanner = bannerText;
       s.upgradeBannerTimer = 2.8;
-      spawnParticles(s.player.x, s.player.y, pattern.accent, 18, 210, true);
+      spawnParticles(s.player.x, s.player.y, floatColor, 18, 210, true);
       s.floatingTexts.push({
         x: s.player.x,
         y: s.player.y - 34,
-        text: step.label,
-        color: pattern.accent,
+        text: floatText,
+        color: floatColor,
         life: 1.6,
       });
     };
@@ -1661,6 +1714,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           : '',
         quizAnsweredCorrectlyCount: s.quizAnsweredCorrect,
         quizTotalAnsweredCount: s.quizTotalAnswered,
+        missedQuestions: [...s.missedQuestions],
       });
     };
 
@@ -2680,6 +2734,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         return;
       }
 
+      if (!s.isTutorial) {
+        onStageClearedRef.current?.(s.stageNumber);
+      }
+
       if (s.stageNumber >= 8) {
         s.enemies = [];
         s.enemyBullets = [];
@@ -3131,6 +3189,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               s.itemsEnabled = false;
               if (q) {
                 recordWrongTerm(q.termId);
+                recordMissedQuestion(q, null, true, 'gate');
               }
               synthAudio.playQuizWrong();
               applyFlatScoreDelta(-1000);
@@ -3167,6 +3226,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               s.itemsEnabled = false;
               if (q) {
                 recordWrongTerm(q.termId);
+                recordMissedQuestion(q, chosenIdx, false, 'gate');
               }
               synthAudio.playQuizWrong();
               spawnParticles(p.x, p.y, '#F43F5E', 20, 220, true);
@@ -3621,7 +3681,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             s.weapons = {normal: 1};
             s.weaponTimers = {normal: 0};
             s.upgradeIndex = 0;
-            s.claimedShieldSteps.clear();
             s.lastUpgradeBanner = null;
             s.upgradeBannerTimer = 0;
             s.player.shield = pat.maxShield;
@@ -3905,6 +3964,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                     boss.quizFeedbackTimer = 1.6;
                   } else {
                     recordWrongTerm(q.termId);
+                    recordMissedQuestion(q, choiceIdx, false, 'boss');
                     boss.quizResult = 'wrong';
                     boss.piercingQuizActive = true;
                     boss.consecutiveQuizMisses += 1;
@@ -4364,6 +4424,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             const clearedStage8 = !s.isEndless && s.stageNumber >= 8;
             s.boss = null;
             if (clearedStage8) {
+              onStageClearedRef.current?.(8);
               s.enemies = [];
               s.enemyBullets = [];
               s.items = [];
@@ -4423,6 +4484,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               boss.quizSelectedIdx = null;
               if (boss.quizQuestion) {
                 recordWrongTerm(boss.quizQuestion.termId);
+                recordMissedQuestion(boss.quizQuestion, null, true, 'boss');
               }
               s.quizTotalAnswered += 1;
               boss.quizResult = 'timeout';
@@ -5517,6 +5579,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       ctx.globalCompositeOperation = 'lighter';
 
       // Continuous Laser Stream Effect (TYPE-D Lv4+ OR TYPE-C Over II+)
+      const bulletAlpha = settingsRef.current.transparentBullets ? 0.34 : 1;
       const isStreamC =
         s.overLevel >= 2 &&
         s.patternId === 'balance' &&
@@ -5546,12 +5609,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Outer soft halo & plasma corridor
         if (isEvolvedD || isStreamC3) {
-          ctx.globalAlpha = str * (isEvolvedD3 ? 0.32 : isStreamC3 ? 0.28 : 0.22);
+          ctx.globalAlpha = str * bulletAlpha * (isEvolvedD3 ? 0.32 : isStreamC3 ? 0.28 : 0.22);
           ctx.fillStyle = isStreamC && !isStreamD ? '#22D3EE' : '#F43F5E';
           ctx.fillRect(startX, p.y - beamH * 1.4, streamLen, beamH * 2.8);
         }
 
-        ctx.globalAlpha = str * (isEvolvedD || isStreamC3 ? 0.54 : 0.28);
+        ctx.globalAlpha = str * bulletAlpha * (isEvolvedD || isStreamC3 ? 0.54 : 0.28);
         ctx.fillStyle = isStreamC && !isStreamD ? '#38BDF8' : '#F43F5E';
         ctx.fillRect(
           startX,
@@ -5561,7 +5624,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         );
 
         // Mid sustained beam
-        ctx.globalAlpha = str * (isEvolvedD || isStreamC3 ? 0.78 : 0.48);
+        ctx.globalAlpha = str * bulletAlpha * (isEvolvedD || isStreamC3 ? 0.78 : 0.48);
         ctx.fillStyle = isStreamC && !isStreamD ? '#A5F3FC' : '#FDA4AF';
         ctx.fillRect(
           startX,
@@ -5571,7 +5634,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         );
 
         // Inner white core
-        ctx.globalAlpha = str * (isEvolvedD || isStreamC3 ? 0.94 : 0.68);
+        ctx.globalAlpha = str * bulletAlpha * (isEvolvedD || isStreamC3 ? 0.94 : 0.68);
         ctx.fillStyle = '#FFFFFF';
         ctx.fillRect(
           startX,
@@ -5584,7 +5647,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (isEvolvedD || isStreamC) {
           const spacing = isEvolvedD3 ? 115 : isStreamC3 ? 120 : 130;
           const offset = (s.elapsedTime * 1580) % spacing;
-          ctx.globalAlpha = str * (isEvolvedD || isStreamC3 ? 0.88 : 0.65);
+          ctx.globalAlpha = str * bulletAlpha * (isEvolvedD || isStreamC3 ? 0.88 : 0.65);
           for (let sx = startX + offset; sx < endX - 10; sx += spacing) {
             ctx.fillStyle = '#FFFFFF';
             ctx.beginPath();
@@ -5602,7 +5665,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // TYPE-D Over II/III & TYPE-C Over III: crackling electrical discharge along Laser
         if ((isEvolvedD || isStreamC3) && streamLen > 30) {
-          ctx.globalAlpha = str * (isStreamC3 ? 0.82 : 0.92);
+          ctx.globalAlpha = str * bulletAlpha * (isStreamC3 ? 0.82 : 0.92);
           ctx.strokeStyle = '#67E8F9';
           ctx.lineWidth = isEvolvedD3 ? 2.8 : 2.1;
           const arcStep = 42;
@@ -5633,7 +5696,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const orbR = (48 + Math.sin(s.elapsedTime * 32) * 3.5) * (0.8 + 0.2 * str);
 
           // Wide forward shockwave flare funnel launching from the full-ship sphere
-          ctx.globalAlpha = str * 0.5;
+          ctx.globalAlpha = str * bulletAlpha * 0.5;
           ctx.fillStyle = '#FDA4AF';
           ctx.beginPath();
           ctx.moveTo(orbX + orbR * 0.2, orbY - orbR * 0.94);
@@ -5644,7 +5707,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.fill();
 
           // Giant outer crimson-rose energy bloom enveloping the ship
-          ctx.globalAlpha = str * 0.34;
+          ctx.globalAlpha = str * bulletAlpha * 0.34;
           ctx.fillStyle = '#F43F5E';
           ctx.beginPath();
           ctx.arc(orbX, orbY, orbR * 1.34, 0, Math.PI * 2);
@@ -5663,14 +5726,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           orbGrad.addColorStop(0.42, 'rgba(251, 113, 133, 0.56)');
           orbGrad.addColorStop(0.78, 'rgba(103, 232, 249, 0.42)');
           orbGrad.addColorStop(1, 'rgba(255, 255, 255, 0.78)');
-          ctx.globalAlpha = str * 0.9;
+          ctx.globalAlpha = str * bulletAlpha * 0.9;
           ctx.fillStyle = orbGrad;
           ctx.beginPath();
           ctx.arc(orbX, orbY, orbR, 0, Math.PI * 2);
           ctx.fill();
 
           // Crisp outer energy sphere shell ring
-          ctx.globalAlpha = str * 0.92;
+          ctx.globalAlpha = str * bulletAlpha * 0.92;
           ctx.strokeStyle = '#E0F2FE';
           ctx.lineWidth = 2.6;
           ctx.beginPath();
@@ -5678,7 +5741,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.stroke();
 
           // Two counter-rotating tilted gyro energy rings around the ship sphere
-          ctx.globalAlpha = str * 0.85;
+          ctx.globalAlpha = str * bulletAlpha * 0.85;
           for (const tiltSign of [-1, 1]) {
             ctx.save();
             ctx.translate(orbX, orbY);
@@ -5692,7 +5755,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
 
           // Converging energy charge rays snapping inward into the sphere
-          ctx.globalAlpha = str * 0.88;
+          ctx.globalAlpha = str * bulletAlpha * 0.88;
           ctx.strokeStyle = '#FFFFFF';
           ctx.lineWidth = 1.6;
           for (let ray = 0; ray < 8; ray++) {
@@ -5706,7 +5769,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         } else {
           const flareR = (isEvolvedD ? 21 : isStreamD ? 11 : isStreamC3 ? 18 : 12) * pulseWave * str;
-          ctx.globalAlpha = str * (isEvolvedD || isStreamC3 ? 0.95 : 0.65);
+          ctx.globalAlpha = str * bulletAlpha * (isEvolvedD || isStreamC3 ? 0.95 : 0.65);
           ctx.fillStyle = isStreamC && !isStreamD ? '#67E8F9' : '#FDA4AF';
           ctx.beginPath();
           ctx.ellipse(startX + 4, p.y, flareR * 1.35, flareR * 0.82, 0, 0, Math.PI * 2);
@@ -5720,6 +5783,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       for (const b of s.bullets) {
+        ctx.globalAlpha = bulletAlpha;
         ctx.fillStyle = b.color;
         ctx.strokeStyle = b.color;
         const bOver = b.overTier ?? 0;
@@ -5776,7 +5840,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
           if (b.evolved) {
-            ctx.globalAlpha = bOver >= 3 ? 0.42 : 0.3;
+            ctx.globalAlpha = bulletAlpha * (bOver >= 3 ? 0.42 : 0.3);
             ctx.strokeStyle = bOver >= 3 ? '#FDE047' : '#C4B5FD';
             ctx.lineWidth = Math.max(12, b.radius * (bOver >= 3 ? 1.55 : 1.35));
             ctx.beginPath();
@@ -5789,7 +5853,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               else ctx.lineTo(sx, sy);
             }
             ctx.stroke();
-            ctx.globalAlpha = 1;
+            ctx.globalAlpha = bulletAlpha;
           }
 
           ctx.strokeStyle = b.evolved ? '#DDD6FE' : b.color;
@@ -5838,12 +5902,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.translate(b.x, b.y);
           ctx.rotate(ang);
           if (bOver >= 3) {
-            ctx.globalAlpha = 0.4;
+            ctx.globalAlpha = bulletAlpha * 0.4;
             ctx.fillStyle = '#F43F5E';
             ctx.beginPath();
             ctx.ellipse(-2, 0, 18, b.radius * 1.15, 0, 0, Math.PI * 2);
             ctx.fill();
-            ctx.globalAlpha = 1;
+            ctx.globalAlpha = bulletAlpha;
             ctx.fillStyle = '#FDA4AF';
           }
           ctx.beginPath();
@@ -5863,21 +5927,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             const isMaxRipple = bOver >= 3;
 
             // Thick plasma ring: outer glow + thick neon band + bright white core + orbiting nodes
-            ctx.globalAlpha = isMaxRipple ? 0.36 : 0.28;
+            ctx.globalAlpha = bulletAlpha * (isMaxRipple ? 0.36 : 0.28);
             ctx.strokeStyle = '#10B981';
             ctx.lineWidth = isMaxRipple ? 21 : 17;
             ctx.beginPath();
             ctx.ellipse(b.x, b.y, rx, ry, 0, 0, Math.PI * 2);
             ctx.stroke();
 
-            ctx.globalAlpha = 0.96;
+            ctx.globalAlpha = bulletAlpha * 0.96;
             ctx.strokeStyle = isMaxRipple ? '#6EE7B7' : '#34D399';
             ctx.lineWidth = isMaxRipple ? 9.5 : 8.5;
             ctx.stroke();
 
             if (isMaxRipple) {
               // Inner harmonic cyan-white wave ring for TYPE-B Final Form
-              ctx.globalAlpha = 0.85;
+              ctx.globalAlpha = bulletAlpha * 0.85;
               ctx.strokeStyle = '#67E8F9';
               ctx.lineWidth = 3.4;
               ctx.beginPath();
@@ -5885,7 +5949,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               ctx.stroke();
             }
 
-            ctx.globalAlpha = 0.96;
+            ctx.globalAlpha = bulletAlpha * 0.96;
             ctx.strokeStyle = '#F0F9FF';
             ctx.lineWidth = 2.8;
             ctx.beginPath();
@@ -5902,15 +5966,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               ctx.arc(nx, ny, isMaxRipple ? 4.2 : 3.6, 0, Math.PI * 2);
               ctx.fill();
             }
-            ctx.globalAlpha = 1;
+            ctx.globalAlpha = bulletAlpha;
           } else {
-            ctx.globalAlpha = 0.3;
+            ctx.globalAlpha = bulletAlpha * 0.3;
             ctx.lineWidth = 7;
             ctx.beginPath();
             ctx.ellipse(b.x, b.y, b.radius * 0.55, b.radius, 0, 0, Math.PI * 2);
             ctx.stroke();
 
-            ctx.globalAlpha = 1;
+            ctx.globalAlpha = bulletAlpha;
             ctx.lineWidth = 3.2;
             ctx.beginPath();
             ctx.ellipse(b.x, b.y, b.radius * 0.55, b.radius, 0, 0, Math.PI * 2);
@@ -5923,12 +5987,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.rotate(ang);
           if (b.evolved) {
             if (bOver >= 3) {
-              ctx.globalAlpha = 0.42;
+              ctx.globalAlpha = bulletAlpha * 0.42;
               ctx.fillStyle = '#F59E0B';
               ctx.beginPath();
               ctx.ellipse(-6, 0, 18, 8, 0, 0, Math.PI * 2);
               ctx.fill();
-              ctx.globalAlpha = 1;
+              ctx.globalAlpha = bulletAlpha;
             }
             ctx.fillStyle = '#FDE047';
             ctx.beginPath();
@@ -5960,13 +6024,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ctx.translate(b.x, b.y);
             ctx.rotate(ang);
 
-            ctx.globalAlpha = 0.34;
+            ctx.globalAlpha = bulletAlpha * 0.34;
             ctx.fillStyle = b.color;
             ctx.beginPath();
             ctx.ellipse(-3, 0, b.radius * 3.4, b.radius * 1.45, 0, 0, Math.PI * 2);
             ctx.fill();
 
-            ctx.globalAlpha = 1;
+            ctx.globalAlpha = bulletAlpha;
             ctx.fillStyle = b.color;
             ctx.beginPath();
             ctx.moveTo(b.radius * 2.5, 0);
@@ -5982,7 +6046,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ctx.fill();
             ctx.restore();
           } else {
-            ctx.globalAlpha = bOver >= 1 ? 0.34 : 0.28;
+            ctx.globalAlpha = bulletAlpha * (bOver >= 1 ? 0.34 : 0.28);
             ctx.beginPath();
             ctx.ellipse(
               b.x,
@@ -5995,7 +6059,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             );
             ctx.fill();
 
-            ctx.globalAlpha = 1;
+            ctx.globalAlpha = bulletAlpha;
             ctx.beginPath();
             ctx.ellipse(
               b.x,
@@ -6908,6 +6972,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // TYPE-D Over II/III: pure visual circular energy field / Kamehameha sphere around entire ship (no proximity damage)
         if (s.dFieldStrength > 0.04 && s.playerDyingTimer === 0) {
           const ds = s.dFieldStrength;
+          const dFieldAlpha = settingsRef.current.transparentBullets ? 0.34 : 1;
           const isD3 = overLv >= 3;
           const r = (isD3 ? 48 : 42) + Math.sin(s.elapsedTime * 32) * (isD3 ? 3.5 : 2.2);
           const cx = isD3 ? 2 : 0;
@@ -6921,33 +6986,33 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             sphereSheen.addColorStop(0.62, 'rgba(251, 113, 133, 0.2)');
             sphereSheen.addColorStop(0.88, 'rgba(103, 232, 249, 0.42)');
             sphereSheen.addColorStop(1, 'rgba(255, 255, 255, 0.68)');
-            ctx.globalAlpha = ds * 0.85;
+            ctx.globalAlpha = ds * dFieldAlpha * 0.85;
             ctx.fillStyle = sphereSheen;
             ctx.beginPath();
             ctx.arc(cx, 0, r, 0, Math.PI * 2);
             ctx.fill();
 
-            ctx.globalAlpha = ds * 0.92;
+            ctx.globalAlpha = ds * dFieldAlpha * 0.92;
             ctx.strokeStyle = '#FFFFFF';
             ctx.lineWidth = 2.4;
             ctx.beginPath();
             ctx.arc(cx, 0, r, 0, Math.PI * 2);
             ctx.stroke();
 
-            ctx.globalAlpha = ds * 0.72;
+            ctx.globalAlpha = ds * dFieldAlpha * 0.72;
             ctx.strokeStyle = '#67E8F9';
             ctx.lineWidth = 1.6;
             ctx.beginPath();
             ctx.arc(cx, 0, r * 1.12, 0, Math.PI * 2);
             ctx.stroke();
           } else {
-            ctx.globalAlpha = ds * 0.22;
+            ctx.globalAlpha = ds * dFieldAlpha * 0.22;
             ctx.fillStyle = '#F43F5E';
             ctx.beginPath();
             ctx.arc(cx, 0, r, 0, Math.PI * 2);
             ctx.fill();
 
-            ctx.globalAlpha = ds * 0.72;
+            ctx.globalAlpha = ds * dFieldAlpha * 0.72;
             ctx.strokeStyle = '#67E8F9';
             ctx.lineWidth = 1.8;
             ctx.beginPath();
@@ -7908,6 +7973,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             : '',
           quizAnsweredCorrectlyCount: s.quizAnsweredCorrect,
           quizTotalAnsweredCount: s.quizTotalAnswered,
+          missedQuestions: [...s.missedQuestions],
         });
       }
 

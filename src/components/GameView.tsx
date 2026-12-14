@@ -31,6 +31,7 @@ import {
   recordEndlessEntry,
   recordPlayRun,
   recordStage8Clear,
+  recordStageCleared,
   recordTutorialCompleted,
 } from '../game/progress';
 import {TOTAL_QUIZ_TERM_COUNT} from '../game/quizData';
@@ -212,6 +213,7 @@ export const GameView: React.FC = () => {
       sfxVolume: 0.85,
       touchSensitivity: 1.2,
       screenShake: true,
+      transparentBullets: false,
     };
     if (typeof window === 'undefined') return defaults;
     try {
@@ -251,6 +253,10 @@ export const GameView: React.FC = () => {
           typeof parsed.screenShake === 'boolean'
             ? parsed.screenShake
             : defaults.screenShake,
+        transparentBullets:
+          typeof parsed.transparentBullets === 'boolean'
+            ? parsed.transparentBullets
+            : defaults.transparentBullets,
       };
     } catch {
       return defaults;
@@ -371,6 +377,7 @@ export const GameView: React.FC = () => {
     quizCorrectChoiceText: '',
     quizAnsweredCorrectlyCount: 0,
     quizTotalAnsweredCount: 0,
+    missedQuestions: [],
   });
 
   useEffect(() => {
@@ -447,6 +454,10 @@ export const GameView: React.FC = () => {
     setProgress(recordTutorialCompleted());
   }, []);
 
+  const handleStageCleared = useCallback((stageNumber: number) => {
+    setProgress(recordStageCleared(stageNumber));
+  }, []);
+
   useEffect(() => {
     let timerId: number | null = null;
 
@@ -500,6 +511,8 @@ export const GameView: React.FC = () => {
       setHighScore(getGlobalTopScore(updated));
       if (result.stageNumber > 8 || result.endlessLoop > 0) {
         recordStage8Clear();
+      } else if (result.stageNumber > 1) {
+        recordStageCleared(result.stageNumber - 1);
       }
       if (result.endlessLoop > 0) {
         recordEndlessEntry();
@@ -1253,6 +1266,7 @@ export const GameView: React.FC = () => {
           onRunEnd={handleRunEnd}
           onTermSolved={handleTermSolved}
           onTutorialCompleted={handleTutorialCompleted}
+          onStageCleared={handleStageCleared}
           engineRef={engineRef}
         />
 
@@ -1809,8 +1823,24 @@ export const GameView: React.FC = () => {
                               }`}
                             />
                             {!unlocked && (
-                              <div className="absolute inset-0 flex items-center justify-center bg-slate-950/60 rounded">
-                                <Lock className="w-5 h-5 text-slate-400" />
+                              <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/75 rounded px-2 py-1.5">
+                                <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[10px] font-mono leading-tight">
+                                  {unlockStatus.requirements.map((req, rIdx) => (
+                                    <span
+                                      key={rIdx}
+                                      className={`inline-flex items-center gap-0.5 ${
+                                        req.met
+                                          ? 'text-emerald-300'
+                                          : 'text-slate-300'
+                                      }`}
+                                    >
+                                      {req.met && (
+                                        <Check className="w-2.5 h-2.5 shrink-0" />
+                                      )}
+                                      <span>{req.label}</span>
+                                    </span>
+                                  ))}
+                                </div>
                               </div>
                             )}
                           </div>
@@ -1922,7 +1952,11 @@ export const GameView: React.FC = () => {
       {/* STAGE 8 CLEAR: CONGRATULATION!! & ENDLESS MODE CHOICE */}
       {gameState === 'STAGE_CLEAR' && (
         <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4 z-20 overflow-y-auto">
-          <div className="w-full max-w-md max-h-full overflow-y-auto bg-slate-900 border border-cyan-400/60 rounded-xl p-6 flex flex-col gap-5 shadow-2xl">
+          <div
+            className={`w-full ${
+              hud.missedQuestions.length > 0 ? 'max-w-lg' : 'max-w-md'
+            } max-h-full overflow-y-auto bg-slate-900 border border-cyan-400/60 rounded-xl p-6 flex flex-col gap-5 shadow-2xl`}
+          >
             <div className="text-center">
               <div className="text-xs font-mono tracking-widest text-amber-300">
                 STAGE 8 ALL CLEAR
@@ -1966,6 +2000,52 @@ export const GameView: React.FC = () => {
                 </div>
                 <div className="text-xs text-rose-100 mt-0.5">
                   タイトル画面で隠し難易度「HARD」が解放されました
+                </div>
+              </div>
+            )}
+
+            {hud.missedQuestions.length > 0 && (
+              <div className="flex flex-col gap-2 bg-slate-950/75 border border-rose-500/35 rounded-lg p-3.5">
+                <div className="flex items-center justify-between text-xs font-mono">
+                  <span className="font-bold text-rose-300 tracking-wide">
+                    ミスした問題の振り返り
+                  </span>
+                  <span className="text-slate-400 tabular-nums">
+                    {hud.missedQuestions.length}問
+                  </span>
+                </div>
+                <div className="max-h-52 overflow-y-auto pr-1 flex flex-col gap-2">
+                  {hud.missedQuestions.map((item, idx) => (
+                    <div
+                      key={`${item.termId}-${idx}`}
+                      className="rounded-md bg-slate-900/90 border border-slate-800 p-2.5 flex flex-col gap-1 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                        <span className="text-slate-400 truncate">
+                          {item.category}
+                        </span>
+                        <span className="text-rose-300 shrink-0">
+                          {item.source === 'boss' ? 'BOSS' : 'GATE'} ·{' '}
+                          {item.timedOut
+                            ? 'TIME UP'
+                            : `誤答: ${item.selectedLabel ?? '-'}`}
+                        </span>
+                      </div>
+                      <div className="text-slate-200 leading-snug">
+                        {item.question}
+                      </div>
+                      <div className="text-emerald-300 font-semibold leading-snug">
+                        正解: {item.correctLabel}. {item.correctChoiceText}
+                      </div>
+                      {!item.timedOut &&
+                        item.selectedLabel &&
+                        item.selectedChoiceText && (
+                          <div className="text-[11px] text-rose-300/85 leading-snug">
+                            選択: {item.selectedLabel}. {item.selectedChoiceText}
+                          </div>
+                        )}
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -2030,7 +2110,11 @@ export const GameView: React.FC = () => {
       {/* GAME OVER OVERLAY */}
       {gameState === 'GAME_OVER' && (
         <div className="absolute inset-0 bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="w-full max-w-md max-h-full overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl p-6 flex flex-col gap-4">
+          <div
+            className={`w-full ${
+              hud.missedQuestions.length > 0 ? 'max-w-lg' : 'max-w-md'
+            } max-h-full overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl p-6 flex flex-col gap-4`}
+          >
             <div>
               <div className="text-xs font-mono text-rose-400">SIGNAL LOST</div>
               <h2 className="font-display text-2xl font-bold text-white mt-0.5 tracking-wide">
@@ -2078,6 +2162,52 @@ export const GameView: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {hud.missedQuestions.length > 0 && (
+              <div className="flex flex-col gap-2 bg-slate-950/75 border border-rose-500/35 rounded-lg p-3.5">
+                <div className="flex items-center justify-between text-xs font-mono">
+                  <span className="font-bold text-rose-300 tracking-wide">
+                    ミスした問題の振り返り
+                  </span>
+                  <span className="text-slate-400 tabular-nums">
+                    {hud.missedQuestions.length}問
+                  </span>
+                </div>
+                <div className="max-h-52 overflow-y-auto pr-1 flex flex-col gap-2">
+                  {hud.missedQuestions.map((item, idx) => (
+                    <div
+                      key={`${item.termId}-${idx}`}
+                      className="rounded-md bg-slate-900/90 border border-slate-800 p-2.5 flex flex-col gap-1 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
+                        <span className="text-slate-400 truncate">
+                          {item.category}
+                        </span>
+                        <span className="text-rose-300 shrink-0">
+                          {item.source === 'boss' ? 'BOSS' : 'GATE'} ·{' '}
+                          {item.timedOut
+                            ? 'TIME UP'
+                            : `誤答: ${item.selectedLabel ?? '-'}`}
+                        </span>
+                      </div>
+                      <div className="text-slate-200 leading-snug">
+                        {item.question}
+                      </div>
+                      <div className="text-emerald-300 font-semibold leading-snug">
+                        正解: {item.correctLabel}. {item.correctChoiceText}
+                      </div>
+                      {!item.timedOut &&
+                        item.selectedLabel &&
+                        item.selectedChoiceText && (
+                          <div className="text-[11px] text-rose-300/85 leading-snug">
+                            選択: {item.selectedLabel}. {item.selectedChoiceText}
+                          </div>
+                        )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center justify-end gap-3">
               <button
@@ -2254,6 +2384,31 @@ export const GameView: React.FC = () => {
                     }`}
                   >
                     {settings.screenShake ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between py-2.5 border-b border-slate-800">
+                  <div>
+                    <div className="font-medium text-white">自機弾の透過</div>
+                    <div className="text-xs text-slate-400">
+                      自機のショットやレーザーを半透明にして敵弾を見やすくする
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSettings((p) => ({
+                        ...p,
+                        transparentBullets: !p.transparentBullets,
+                      }))
+                    }
+                    className={`px-4 py-1.5 text-xs font-mono font-semibold rounded-md transition-colors cursor-pointer ${
+                      settings.transparentBullets
+                        ? 'bg-cyan-400 text-slate-950'
+                        : 'bg-slate-800 text-slate-300 border border-slate-700'
+                    }`}
+                  >
+                    {settings.transparentBullets ? 'ON' : 'OFF'}
                   </button>
                 </div>
 

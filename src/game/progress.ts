@@ -2,6 +2,7 @@ import {UpgradePatternId} from './types';
 
 export interface PlayerProgress {
   totalPlays: number;
+  highestClearedStage: number;
   tutorialCompleted: boolean;
   clearedStage8: boolean;
   enteredEndless: boolean;
@@ -14,6 +15,7 @@ const PROGRESS_KEY = 'arrow01_progress_v1';
 
 const DEFAULT_PROGRESS: PlayerProgress = {
   totalPlays: 0,
+  highestClearedStage: 0,
   tutorialCompleted: false,
   clearedStage8: false,
   enteredEndless: false,
@@ -89,19 +91,31 @@ export function readProgress(): PlayerProgress {
       typeof parsed.totalPlays === 'number' && Number.isFinite(parsed.totalPlays)
         ? Math.max(0, Math.floor(parsed.totalPlays))
         : 0;
+    const parsedHighestStage =
+      typeof parsed.highestClearedStage === 'number' &&
+      Number.isFinite(parsed.highestClearedStage)
+        ? Math.max(0, Math.floor(parsed.highestClearedStage))
+        : 0;
+    const clearedStage8 = Boolean(parsed.clearedStage8);
+    const enteredEndless = Boolean(parsed.enteredEndless);
+    const highestClearedStage = Math.max(
+      parsedHighestStage,
+      clearedStage8 || enteredEndless ? 8 : 0,
+    );
     const parsedTutorialCompleted =
       typeof parsed.tutorialCompleted === 'boolean'
         ? parsed.tutorialCompleted
         : parsedTotalPlays > 0 ||
           solvedTermIds.length > 0 ||
-          Boolean(parsed.clearedStage8) ||
-          Boolean(parsed.enteredEndless);
+          clearedStage8 ||
+          enteredEndless;
 
     return {
       totalPlays: parsedTotalPlays,
+      highestClearedStage,
       tutorialCompleted: parsedTutorialCompleted,
-      clearedStage8: Boolean(parsed.clearedStage8),
-      enteredEndless: Boolean(parsed.enteredEndless),
+      clearedStage8,
+      enteredEndless,
       solvedTermIds,
       solvedTermCounts: counts,
       wrongTermCounts: wrongCounts,
@@ -134,15 +148,31 @@ export function recordPlayRun(): PlayerProgress {
   return next;
 }
 
-export function recordStage8Clear(): PlayerProgress {
+export function recordStageCleared(stageNumber: number): PlayerProgress {
   const current = readProgress();
-  if (current.clearedStage8) return current;
+  const normalizedStage = Number.isFinite(stageNumber)
+    ? Math.max(0, Math.floor(stageNumber))
+    : 0;
+  if (normalizedStage <= 0) return current;
+  const nextHighest = Math.max(current.highestClearedStage, normalizedStage);
+  const nextCleared8 = current.clearedStage8 || normalizedStage >= 8;
+  if (
+    nextHighest === current.highestClearedStage &&
+    nextCleared8 === current.clearedStage8
+  ) {
+    return current;
+  }
   const next: PlayerProgress = {
     ...current,
-    clearedStage8: true,
+    highestClearedStage: nextHighest,
+    clearedStage8: nextCleared8,
   };
   writeProgress(next);
   return next;
+}
+
+export function recordStage8Clear(): PlayerProgress {
+  return recordStageCleared(8);
 }
 
 export function recordTutorialCompleted(): PlayerProgress {
@@ -216,22 +246,28 @@ export function isPatternUnlocked(
   progress: PlayerProgress,
 ): boolean {
   const collectedCount = progress.solvedTermIds.length;
+  const clearedStage8 =
+    progress.clearedStage8 || progress.highestClearedStage >= 8;
   switch (patternId) {
     case 'missile_guard':
       return true;
     case 'spread':
-      return progress.totalPlays >= 2 && collectedCount >= 10;
+      return (
+        progress.highestClearedStage >= 3 &&
+        progress.totalPlays >= 1 &&
+        collectedCount >= 10
+      );
     case 'balance':
       return (
-        progress.totalPlays >= 6 &&
-        progress.clearedStage8 &&
+        progress.highestClearedStage >= 6 &&
+        progress.totalPlays >= 2 &&
         collectedCount >= 30
       );
     case 'pierce':
       return (
-        progress.totalPlays >= 10 &&
-        progress.enteredEndless &&
-        collectedCount >= 65
+        clearedStage8 &&
+        progress.totalPlays >= 3 &&
+        collectedCount >= 50
       );
   }
 }
@@ -246,16 +282,28 @@ export function getPatternUnlockStatus(
   progress: PlayerProgress,
 ): PatternUnlockStatus {
   const collectedCount = progress.solvedTermIds.length;
+  const clearedStage8 =
+    progress.clearedStage8 || progress.highestClearedStage >= 8;
   switch (patternId) {
     case 'missile_guard':
       return {unlocked: true, requirements: []};
     case 'spread':
       return {
-        unlocked: progress.totalPlays >= 2 && collectedCount >= 10,
+        unlocked:
+          progress.highestClearedStage >= 3 &&
+          progress.totalPlays >= 1 &&
+          collectedCount >= 10,
         requirements: [
           {
-            label: `累計プレイ ${Math.min(progress.totalPlays, 2)}/2`,
-            met: progress.totalPlays >= 2,
+            label:
+              progress.highestClearedStage >= 3
+                ? 'STAGE 3 クリア済'
+                : 'STAGE 3 クリア',
+            met: progress.highestClearedStage >= 3,
+          },
+          {
+            label: `累計プレイ ${Math.min(progress.totalPlays, 1)}/1`,
+            met: progress.totalPlays >= 1,
           },
           {
             label: `Parts ${Math.min(collectedCount, 10)}/10`,
@@ -266,17 +314,20 @@ export function getPatternUnlockStatus(
     case 'balance':
       return {
         unlocked:
-          progress.totalPlays >= 6 &&
-          progress.clearedStage8 &&
+          progress.highestClearedStage >= 6 &&
+          progress.totalPlays >= 2 &&
           collectedCount >= 30,
         requirements: [
           {
-            label: `累計プレイ ${Math.min(progress.totalPlays, 6)}/6`,
-            met: progress.totalPlays >= 6,
+            label:
+              progress.highestClearedStage >= 6
+                ? 'STAGE 6 クリア済'
+                : 'STAGE 6 クリア',
+            met: progress.highestClearedStage >= 6,
           },
           {
-            label: progress.clearedStage8 ? 'STAGE 8 クリア済' : 'STAGE 8 クリア',
-            met: progress.clearedStage8,
+            label: `累計プレイ ${Math.min(progress.totalPlays, 2)}/2`,
+            met: progress.totalPlays >= 2,
           },
           {
             label: `Parts ${Math.min(collectedCount, 30)}/30`,
@@ -287,21 +338,21 @@ export function getPatternUnlockStatus(
     case 'pierce':
       return {
         unlocked:
-          progress.totalPlays >= 10 &&
-          progress.enteredEndless &&
-          collectedCount >= 65,
+          clearedStage8 &&
+          progress.totalPlays >= 3 &&
+          collectedCount >= 50,
         requirements: [
           {
-            label: `累計プレイ ${Math.min(progress.totalPlays, 10)}/10`,
-            met: progress.totalPlays >= 10,
+            label: clearedStage8 ? 'STAGE 8 クリア済' : 'STAGE 8 クリア',
+            met: clearedStage8,
           },
           {
-            label: progress.enteredEndless ? 'エンドレス挑戦済' : 'エンドレス挑戦',
-            met: progress.enteredEndless,
+            label: `累計プレイ ${Math.min(progress.totalPlays, 3)}/3`,
+            met: progress.totalPlays >= 3,
           },
           {
-            label: `Parts ${Math.min(collectedCount, 65)}/65`,
-            met: collectedCount >= 65,
+            label: `Parts ${Math.min(collectedCount, 50)}/50`,
+            met: collectedCount >= 50,
           },
         ],
       };
